@@ -1,0 +1,21 @@
+# deps / build
+node_modules/
+.next/
+out/
+dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# local data / os
+*.db
+*.sqlite
+.DS_Store
+.claude/settings.local.json
