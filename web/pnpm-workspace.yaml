@@ -1,0 +1,7 @@
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
+minimumReleaseAgeExclude:
+  - '@playwright/test@1.65.2'
+  - playwright-core@1.65.2
+  - playwright@1.65.2

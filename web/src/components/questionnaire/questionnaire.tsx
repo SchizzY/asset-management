@@ -1,0 +1,230 @@
+"use client";
+
+import { zodResolver } from "@hookform/resolvers/zod";
+import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useForm, type UseFormReturn } from "react-hook-form";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { REVIEW, hasAnswers, useDraft } from "@/lib/questionnaire/draft";
+import {
+  STEPS,
+  emptyValues,
+  questionnaireSchema,
+  toSubmission,
+  type FieldName,
+  type QuestionnaireValues,
+} from "@/lib/questionnaire/schema";
+import { Progress } from "./progress";
+import { Review } from "./review";
+import { SECTIONS, StepIntro } from "./sections";
+
+const STEP_CHANGE_GUARD_MS = 500;
+
+type Submission = ReturnType<typeof toSubmission>;
+
+function useDraftAutosave(form: UseFormReturn<QuestionnaireValues>, enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    return form.subscribe({
+      formState: { values: true },
+      callback: ({ values }) => useDraft.getState().setValues(values),
+    });
+  }, [form, enabled]);
+}
+
+export function Questionnaire() {
+  const [savedValues] = useState(() => useDraft.getState().values);
+  const form = useForm<QuestionnaireValues>({
+    resolver: zodResolver(questionnaireSchema),
+    defaultValues: savedValues,
+    mode: "onTouched",
+  });
+  const step = useDraft((s) => s.step);
+  const setStep = useDraft((s) => s.setStep);
+  const clearDraft = useDraft((s) => s.clear);
+  const [restored, setRestored] = useState(() => hasAnswers(savedValues));
+  const [submitted, setSubmitted] = useState<Submission | null>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const stepChangedAt = useRef(-Infinity);
+  const inFlight = useRef(false);
+
+  useDraftAutosave(form, !submitted);
+
+  const scrollToTop = () =>
+    requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth" }));
+
+  const goTo = (s: number) => {
+    stepChangedAt.current = performance.now();
+    setStep(s);
+    scrollToTop();
+  };
+
+  const focusFirstError = (fields: readonly FieldName[]) => {
+    const first = fields.find((f) => form.formState.errors[f]);
+    if (!first) return;
+    document
+      .querySelector(`[data-field="${first}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    form.setFocus(first, { shouldSelect: true });
+  };
+
+  const next = async () => {
+    const fields = STEPS[step].fields;
+    if (await form.trigger(fields)) goTo(step + 1);
+    else focusFirstError(fields);
+  };
+
+  const startOver = () => {
+    clearDraft();
+    form.reset(emptyValues);
+    setRestored(false);
+    setSubmitted(null);
+    goTo(0);
+  };
+
+  const send = async (values: QuestionnaireValues) => {
+    const payload = toSubmission(values);
+    let res: Response;
+    try {
+      res = await fetch("/api/assessments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      toast.error("We couldn't reach the server. Check your connection and try again.");
+      return;
+    }
+    if (res.status === 422) {
+      toast.error("Some answers weren't accepted. Please check them and try again.");
+      return;
+    }
+    if (!res.ok) {
+      toast.error("Something went wrong on our side. Your answers are saved — please try again.");
+      return;
+    }
+    setSubmitted(payload);
+    clearDraft();
+    toast.success("Answers submitted");
+    scrollToTop();
+  };
+
+  const sendOnce = async (values: QuestionnaireValues) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await send(values);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const showFirstInvalidStep = (errors: Partial<Record<FieldName, unknown>>) => {
+    const firstStep = STEPS.findIndex((s) => s.fields.some((f) => errors[f]));
+    if (firstStep < 0) return;
+    goTo(firstStep);
+    setTimeout(() => focusFirstError(STEPS[firstStep].fields), 300);
+  };
+
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (performance.now() - stepChangedAt.current < STEP_CHANGE_GUARD_MS) return;
+    if (step === REVIEW) form.handleSubmit(sendOnce, showFirstInvalidStep)();
+    else next();
+  };
+
+  const errorCount =
+    step < REVIEW ? STEPS[step].fields.filter((f) => form.formState.errors[f]).length : 0;
+  const Section = step < REVIEW ? SECTIONS[step] : null;
+
+  return (
+    <div ref={topRef} className="scroll-mt-0">
+      <Progress step={submitted ? REVIEW : step} onJump={(s) => s < step && !submitted && goTo(s)} />
+
+      {submitted ? (
+        <Submitted payload={submitted} onStartOver={startOver} />
+      ) : (
+        <form noValidate onSubmit={onSubmit}>
+          {restored && step < REVIEW && (
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border border-border bg-secondary px-4 py-3 text-sm">
+              <span>We&apos;ve restored the answers you saved on this device.</span>
+              <button
+                type="button"
+                onClick={startOver}
+                className="text-sm underline underline-offset-4 hover:no-underline"
+              >
+                Start over
+              </button>
+            </div>
+          )}
+
+          {Section ? (
+            <StepIntro step={step} />
+          ) : (
+            <div className="pt-12 pb-4">
+              <h1 className="text-4xl sm:text-5xl">Check your answers</h1>
+              <p className="mt-3 max-w-xl text-muted-foreground">
+                Once you submit, your answers and the assessment based on them are
+                saved as a permanent record and can&apos;t be changed. You can always
+                start a new assessment.
+              </p>
+            </div>
+          )}
+
+          <div className="pb-6">
+            {Section ? <Section form={form} /> : <Review values={form.getValues()} onEdit={goTo} />}
+          </div>
+
+          <div className="sticky bottom-0 -mx-6 bg-background/95 px-6 backdrop-blur sm:-mx-10 sm:px-10">
+            <div className="flex items-center justify-between gap-4 border-t border-foreground py-4">
+              {step > 0 ? (
+                <Button type="button" variant="ghost" className="h-11 px-4" onClick={() => goTo(step - 1)}>
+                  <ArrowLeftIcon /> Back
+                </Button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-4">
+                {errorCount > 0 && (
+                  <span role="status" className="hidden text-sm text-destructive sm:inline">
+                    {errorCount === 1 ? "1 question needs" : `${errorCount} questions need`} an
+                    answer
+                  </span>
+                )}
+                <Button type="submit" className="h-11 px-6" disabled={form.formState.isSubmitting}>
+                  {step === REVIEW ? (
+                    form.formState.isSubmitting ? "Submitting…" : "Submit answers"
+                  ) : (
+                    <>
+                      {step === REVIEW - 1 ? "Review answers" : "Continue"} <ArrowRightIcon />
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Submitted({ payload, onStartOver }: { payload: Submission; onStartOver: () => void }) {
+  return (
+    <div className="py-16">
+      <p className="mb-3 text-xs tracking-[0.2em] text-muted-foreground uppercase">Submitted</p>
+      <h1 className="text-4xl sm:text-5xl">Thank you — your answers are in.</h1>
+      <p className="mt-4 max-w-xl text-muted-foreground">
+        Your answers have been saved. Your assessment and recommendation will appear
+        here once those steps are connected.
+      </p>
+      <pre className="mt-8 overflow-x-auto border border-border bg-secondary p-5 font-mono text-xs leading-relaxed">
+        {JSON.stringify(payload, null, 2)}
+      </pre>
+      <Button type="button" variant="outline" className="mt-8 h-11 px-6" onClick={onStartOver}>
+        Start a new questionnaire
+      </Button>
+    </div>
+  );
+}

@@ -1,0 +1,48 @@
+"""Runtime settings, read from environment variables (comma-separated lists).
+
+Locally these come from api/.env via `uvicorn --env-file .env` (see .env.example).
+"""
+
+import os
+
+
+def _list(name: str, default: str) -> list[str]:
+    return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
+
+
+# Shared secret the Next.js server sends as X-API-Key. Required: the API refuses
+# to start without one, so it can never run open by accident.
+API_KEY = os.environ.get("API_KEY", "")
+if len(API_KEY) < 32:
+    raise RuntimeError(
+        "API_KEY must be set to a random string of at least 32 characters "
+        "(e.g. `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`)."
+    )
+
+# Postgres via SQLAlchemy's async engine, e.g.
+# postgresql+asyncpg://asset-management:<password>@<host>:5432/asset-management
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+if not DATABASE_URL.startswith("postgresql+asyncpg://"):
+    raise RuntimeError("DATABASE_URL must be set to a postgresql+asyncpg:// URL.")
+
+# Browser origins allowed to call the API directly. Empty by default: browsers go
+# through the Next.js server, which calls this API server-to-server.
+CORS_ORIGINS = _list("CORS_ORIGINS", "")
+
+# Host header values we answer to; anything else gets 400.
+ALLOWED_HOSTS = _list("ALLOWED_HOSTS", "localhost,127.0.0.1")
+
+# The questionnaire payload is ~1 KB; 16 KB leaves room without inviting abuse.
+MAX_BODY_BYTES = int(os.environ.get("MAX_BODY_BYTES", 16 * 1024))
+
+# Database timeouts, in seconds. Together they stay well under the Next.js proxy's
+# 10 s limit, so an unreachable or stuck database becomes a quick 503 rather than
+# a request that hangs until the proxy gives up.
+DB_CONNECT_TIMEOUT = float(os.environ.get("DB_CONNECT_TIMEOUT", 2))  # opening a connection
+DB_COMMAND_TIMEOUT = float(os.environ.get("DB_COMMAND_TIMEOUT", 3))  # any single query
+DB_POOL_TIMEOUT = float(os.environ.get("DB_POOL_TIMEOUT", 2))  # waiting for a free connection
+# Hard limit on a whole request's database work. Needed because the per-query
+# timeout isn't always enough: after a timeout asyncpg sends a cancel request,
+# and SQLAlchemy's connection check then waits for it, which never finishes if
+# the server has gone silent. See _abort_connection in db.py.
+DB_REQUEST_TIMEOUT = float(os.environ.get("DB_REQUEST_TIMEOUT", 6))
