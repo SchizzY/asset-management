@@ -27,7 +27,7 @@ flowchart TD
         G["Header guard<br/>host, key, origin, size, content type"]
         V["Strict Pydantic validation<br/>(422 logs field names only)"]
         REC["Write ONE immutable record<br/>6 s deadline"]
-        S["Score capacity + tolerance<br/>5×5 matrix, hard caps → profile"]
+        S["Score capacity + tolerance<br/>S = min(C,T) + 0.25·abs(C − T)<br/>bands + hard caps → profile"]
         RE["Profile → allocation<br/>pick ETFs, apply exclusions"]
         MD["Market data<br/>returns, volatility, drawdown"]
         G --> V --> REC
@@ -102,8 +102,8 @@ sequenceDiagram
 flowchart LR
     R["Assessment record<br/>(one row, never changed)"]
     R --> I["Inputs<br/>raw answers, input_version, created_at"]
-    R -.-> V["Versions<br/>scoring, matrix and caps, allocation table, universe"]
-    R -.-> W["Why<br/>points per answer, bands, matrix cell, caps fired"]
+    R -.-> V["Versions<br/>scoring_version (weights, bands, caps),<br/>allocation table, universe"]
+    R -.-> W["Why<br/>points per answer, C, T, S,<br/>band, caps fired"]
     R -.-> O["Outputs<br/>profile, allocation, ETFs, amounts"]
     R -.-> D["Market data used<br/>values + source: live or snapshot + timestamp"]
 
