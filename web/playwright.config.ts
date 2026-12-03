@@ -24,5 +24,5 @@ export default defineConfig({
   },
   webServer: process.env.E2E_BASE_URL
     ? undefined
-    : { command: "pnpm start -p 3000", url: baseURL, reuseExistingServer: true },
+    : { command: "pnpm start -p 3000", url: baseURL, reuseExistingServer: !process.env.CI },
 });

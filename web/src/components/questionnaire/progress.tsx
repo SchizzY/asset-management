@@ -16,7 +16,7 @@ const useScrolledPast = (px: number) =>
     () => false,
   );
 
-export function Progress({ step, onJump }: { step: number; onJump: (s: number) => void }) {
+export function Progress({ step, onJump }: { step: number; onJump?: (s: number) => void }) {
   const items = [...STEPS.map((s) => ({ id: s.id, title: s.title })), { id: "", title: "Review" }];
   const pct = ((step + 1) / items.length) * 100;
   const stuck = useScrolledPast(STUCK_AFTER_PX);
@@ -54,8 +54,8 @@ export function Progress({ step, onJump }: { step: number; onJump: (s: number) =
                 <li key={it.title}>
                   <button
                     type="button"
-                    onClick={() => onJump(i)}
-                    disabled={state !== "done"}
+                    onClick={() => onJump?.(i)}
+                    disabled={state !== "done" || !onJump}
                     aria-current={state === "current" ? "step" : undefined}
                     className={cn(
                       "flex items-baseline gap-1.5 disabled:cursor-default",

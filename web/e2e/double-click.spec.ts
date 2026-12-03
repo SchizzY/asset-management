@@ -1,27 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-
-// A complete draft, saved on Part C (step 2), so the next button is "Review answers".
-const DRAFT = {
-  step: 2,
-  values: {
-    yearOfBirth: "1990",
-    horizon: "10y_plus",
-    initialAmount: "250000",
-    monthlyContribution: "5000",
-    emergencyFund: "6m_plus",
-    incomeStability: "salaried",
-    liquidNetWorthShare: "10_25",
-    withdrawalExpected: "no",
-    primaryGoal: "balanced_growth",
-    drawdownReaction: "hold",
-    maxLoss: "-15",
-    portfolioPreference: "B",
-    experience: "stocks_etfs",
-    baseCurrency: "AED",
-    exclusions: ["no_crypto"],
-    notes: "",
-  },
-};
+import { DRAFT, seedDraft } from "./fixtures";
 
 /** Opens the questionnaire on Part C with the draft restored; counts submissions. */
 async function openPartC(page: Page, { delayMs = 0 } = {}) {
@@ -36,8 +14,7 @@ async function openPartC(page: Page, { delayMs = 0 } = {}) {
     });
   });
   await page.goto("/questionnaire");
-  await page.evaluate((d) => localStorage.setItem("asset-management.questionnaire", JSON.stringify({ state: d, version: 1 })), DRAFT);
-  await page.reload();
+  await seedDraft(page, DRAFT);
   await expect(page.getByRole("button", { name: /Review answers/ })).toBeVisible();
   return posts;
 }

@@ -55,7 +55,7 @@ export function Questionnaire() {
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth" }));
 
   const goTo = (s: number) => {
-    stepChangedAt.current = performance.now();
+    if (s > step) stepChangedAt.current = performance.now();
     setStep(s);
     scrollToTop();
   };
@@ -76,11 +76,11 @@ export function Questionnaire() {
   };
 
   const startOver = () => {
-    clearDraft();
     form.reset(emptyValues);
     setRestored(false);
     setSubmitted(null);
     goTo(0);
+    clearDraft();
   };
 
   const send = async (values: QuestionnaireValues) => {
@@ -140,7 +140,10 @@ export function Questionnaire() {
 
   return (
     <div ref={topRef} className="scroll-mt-0">
-      <Progress step={submitted ? REVIEW : step} onJump={(s) => s < step && !submitted && goTo(s)} />
+      <Progress
+        step={submitted ? REVIEW : step}
+        onJump={submitted ? undefined : (s) => s < step && goTo(s)}
+      />
 
       {submitted ? (
         <Submitted payload={submitted} onStartOver={startOver} />
