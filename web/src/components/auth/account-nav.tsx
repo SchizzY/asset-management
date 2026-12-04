@@ -31,9 +31,9 @@ export function AccountNav() {
 
   return (
     <span className="flex items-baseline gap-4">
-      <span className="hidden text-xs tracking-wide text-muted-foreground sm:inline">
+      <Link href="/account" className={`${link} hidden text-muted-foreground normal-case sm:inline`}>
         {data.user.email}
-      </span>
+      </Link>
       <button type="button" onClick={signOut} className={link}>
         Sign out
       </button>

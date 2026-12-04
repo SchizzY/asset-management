@@ -101,6 +101,39 @@ test("an open redirect through next= is refused", async ({ browser }) => {
   await context.close();
 });
 
+test("deleting the account needs the password, then signs out for good", async ({ browser }) => {
+  const context = await browser.newContext({ storageState: SIGNED_OUT });
+  const page = await context.newPage();
+  const email = await signUp(page);
+  await page.getByRole("link", { name: email }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByText(/within 30 days/)).toBeVisible();
+
+  await page.getByLabel("Your password, to confirm").fill("not the password");
+  await page.getByRole("button", { name: "Delete my account" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("That password isn't right.");
+
+  await page.getByLabel("Your password, to confirm").fill(PASSWORD);
+  await page.getByRole("button", { name: "Delete my account" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
+
+  await page.goto("/sign-in");
+  await signIn(page, email);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "That email and password don't match an account.",
+  );
+  await context.close();
+});
+
+test("the account page needs sign-in", async ({ browser }) => {
+  const context = await browser.newContext({ storageState: SIGNED_OUT });
+  const page = await context.newPage();
+  await page.goto("/account");
+  await expect(page).toHaveURL(/\/sign-in\?next=%2Faccount$/);
+  await context.close();
+});
+
 // Against the real API and database: no mocks.
 test.describe("full stack", () => {
   test.skip(!FULL_STACK, "set E2E_FULL_STACK=1 with the API and database running");
@@ -132,5 +165,34 @@ test.describe("full stack", () => {
     await signIn(page, email, PASSWORD);
     await expect(page).toHaveURL(url);
     await expect(page.locator("h1#profile")).toHaveText("Moderately conservative", { timeout: 45_000 });
+  });
+
+  test("after deleting the account its result can't be opened by anyone", async ({ page }) => {
+    test.setTimeout(120_000);
+    const email = await signUp(page, "/questionnaire");
+    await fillQuestionnaire(page);
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect(page).toHaveURL(RESULT, { timeout: 30_000 });
+    await expect(page.locator("h1#profile")).toBeVisible({ timeout: 45_000 });
+    const url = page.url();
+
+    await page.goto("/account");
+    await page.getByLabel("Your password, to confirm").fill(PASSWORD);
+    await page.getByRole("button", { name: "Delete my account" }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // The old password no longer works.
+    await page.goto(url);
+    await expect(page).toHaveURL(/\/sign-in\?next=/);
+    await signIn(page, email);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+      "That email and password don't match an account.",
+    );
+    // A new account under the same email is a different person to us: not found.
+    await page.getByRole("link", { name: "Create an account" }).click();
+    await expect(page).toHaveURL(/\/sign-up\?next=/);
+    await fillAndSubmit(page, email, "Create account");
+    await expect(page).toHaveURL(url);
+    await expect(page.getByRole("heading", { name: /couldn't find that result/ })).toBeVisible();
   });
 });

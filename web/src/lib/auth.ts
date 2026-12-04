@@ -4,7 +4,46 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { authOptions } from "./auth-options";
 
-export const auth = betterAuth(authOptions);
+export const auth = betterAuth({
+  ...authOptions,
+  user: {
+    deleteUser: {
+      enabled: true,
+      // Crypto-shredding (CAP-27): the API throws away the customer's data key first,
+      // which makes their stored answers unreadable. If that fails, the login stays,
+      // so they can try again rather than end up with no account and readable answers.
+      beforeDelete: async (_user, request) => {
+        if (!request || !(await eraseDataKey(request.headers))) {
+          throw new APIError("SERVICE_UNAVAILABLE", {
+            message: "We couldn't delete your data just now. Please try again.",
+          });
+        }
+      },
+    },
+  },
+});
+
+/** Asks the API to delete the signed-in user's data key. True once it's gone. */
+async function eraseDataKey(headers: Headers): Promise<boolean> {
+  const apiUrl = process.env.API_URL;
+  const apiKey = process.env.API_KEY;
+  if (!apiUrl || !apiKey) return false;
+  try {
+    const caller = await apiCaller(headers);
+    if (!caller) return false;
+    const res = await fetch(`${apiUrl}/me/data-key`, {
+      method: "DELETE",
+      headers: apiHeaders(apiKey, caller),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status !== 204) console.error(`Erasing a data key: the API returned ${res.status}`);
+    return res.status === 204;
+  } catch (e) {
+    console.error("Erasing a data key failed:", e);
+    return false;
+  }
+}
 
 /** The signed-in user's id, or null. Checks the session table every time. */
 export async function currentUserId(headers: Headers): Promise<string | null> {
