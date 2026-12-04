@@ -43,10 +43,16 @@ SKIP_REASON = _unreachable()
 pytestmark = pytest.mark.skipif(SKIP_REASON is not None, reason=SKIP_REASON or "")
 
 # A scored row that satisfies the assessments_scored check (migration 0002).
+# A recommendation matching it (migration 0003).
+RECOMMENDED = (
+    ", 'recommendation_v1', "
+    "'{\"profile\": \"balanced\", \"version\": \"recommendation_v1\"}'"
+)
 INSERT_SCORED = text(
-    "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring) "
+    "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring, "
+    "recommendation_version, recommendation) "
     "VALUES (gen_random_uuid(), 1, '{\"test\": true}', 'balanced', 'scoring_v1', "
-    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}') RETURNING id"
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED + ") RETURNING id"
 )
 
 
@@ -116,17 +122,18 @@ async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
             transport=transport, base_url="http://localhost", headers={"X-API-Key": API_KEY}
         ) as client:
             res = await client.post("/assessments", json=payload)
+            got = await client.get(f"/assessments/{res.json()['id']}")
         await session.close()
         row = (
             await conn.execute(
                 text(
-                    "SELECT created_at, input_version, inputs, profile, scoring_version, scoring "
-                    "FROM assessments WHERE id = :id"
+                    "SELECT created_at, input_version, inputs, profile, scoring_version, scoring, "
+                    "recommendation_version, recommendation FROM assessments WHERE id = :id"
                 ),
                 {"id": res.json()["id"]},
             )
         ).mappings().one()
-        return res, dict(row)
+        return res, {**row, "_get": got}
 
     return await _in_rolled_back_transaction(work)
 
@@ -225,3 +232,68 @@ def test_stored_row_alone_explains_the_profile(payload, overrides) -> None:
     again = scoring.score(scoring.Answers.from_inputs(row["inputs"]), scored_on, version)
     assert again.to_record() == row["scoring"]
     assert again.profile == row["profile"]
+
+
+# --- migration 0003: the portfolio is stored with the score, and read back by GET ----------
+
+
+def test_post_stores_the_portfolio_and_get_reads_it_back(payload) -> None:
+    import recommendation
+
+    res, row = run(_post_and_read_back(payload))
+    assert row["recommendation_version"] == row["recommendation"]["version"] == recommendation.VERSION
+    assert row["recommendation"]["profile"] == row["profile"]
+    got = row["_get"]
+    assert got.status_code == 200
+    body = got.json()
+    assert body["profile"] == res.json()["profile"]
+    assert [ln["ticker"] for ln in body["portfolio"]["lines"]] == [
+        ln["ticker"] for ln in row["recommendation"]["lines"]
+    ]
+    assert body["marketData"]["source"] == "snapshot"  # the conftest stub: no network in tests
+
+
+def test_stored_portfolio_alone_reproduces_itself(payload) -> None:
+    """Re-running the recommender on the stored inputs gives the stored record exactly."""
+    import recommendation
+
+    _, row = run(_post_and_read_back(payload))
+    rec = row["recommendation"]
+    again = recommendation.recommend(
+        rec["profile"], rec["inputs"]["exclusions"], rec["inputs"]["base_currency"],
+        rec["inputs"]["initial_amount"], rec["inputs"]["monthly_contribution"],
+        scoring_version=rec["scoring_version"], limits=rec["inputs"]["limits"],
+    )
+    assert again.to_record() == rec
+
+
+SCORED_COLUMNS = ", profile, scoring_version, scoring"
+SCORED_VALUES = ", 'balanced', 'scoring_v1', '{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'"
+
+
+@pytest.mark.parametrize(
+    "columns, values",
+    [
+        ("", ""),  # no recommendation
+        (", recommendation_version, recommendation", ", 'recommendation_v1', '{}'"),  # empty record
+        (  # version column disagrees with the record
+            ", recommendation_version, recommendation",
+            ", 'recommendation_v2', '{\"profile\": \"balanced\", \"version\": \"recommendation_v1\"}'",
+        ),
+        (  # portfolio built for a different profile than the row's
+            ", recommendation_version, recommendation",
+            ", 'recommendation_v1', '{\"profile\": \"growth\", \"version\": \"recommendation_v1\"}'",
+        ),
+    ],
+)
+def test_new_rows_must_carry_a_consistent_portfolio(columns, values) -> None:
+    statement = (
+        f"INSERT INTO assessments (id, input_version, inputs{SCORED_COLUMNS}{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}'{SCORED_VALUES}{values})"
+    )
+
+    async def work(conn):
+        return await _try(conn, statement)
+
+    err = run(_in_rolled_back_transaction(work))
+    assert "assessments_with_recommendation" in err

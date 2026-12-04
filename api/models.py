@@ -35,3 +35,7 @@ class Assessment(Base):
     scoring_version: Mapped[str | None] = mapped_column(Text)
     # scoring.Result.to_record(): every number and limit behind the profile.
     scoring: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Same INSERT again (migration 0003). recommendation.Recommendation.to_record(),
+    # without market data: prices are fetched when the result is read.
+    recommendation_version: Mapped[str | None] = mapped_column(Text)
+    recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
