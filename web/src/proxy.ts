@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { statsToken } from "@/lib/stats/token";
 
 /** The page's Content-Security-Policy, allowing only scripts that carry `nonce`. */
 function contentSecurityPolicy(nonce: string, isDev: boolean): string {
@@ -17,6 +18,13 @@ function contentSecurityPolicy(nonce: string, isDev: boolean): string {
 }
 
 export function proxy(request: NextRequest) {
+  // /stats is off unless STATS_TOKEN is set (blank counts as unset). Checked here,
+  // before the page renders, because a page that has started streaming can no
+  // longer answer with a 404.
+  if (request.nextUrl.pathname === "/stats" && !statsToken()) {
+    return new NextResponse("Not found", { status: 404 });
+  }
+
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const csp = contentSecurityPolicy(nonce, process.env.NODE_ENV === "development");
 
@@ -31,6 +39,8 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    // Always, prefetches included, so /stats can't render when it's off.
+    "/stats",
     {
       source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
       missing: [

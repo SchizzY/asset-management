@@ -46,3 +46,11 @@ DB_POOL_TIMEOUT = float(os.environ.get("DB_POOL_TIMEOUT", 2))  # waiting for a f
 # and SQLAlchemy's connection check then waits for it, which never finishes if
 # the server has gone silent. See _abort_connection in db.py.
 DB_REQUEST_TIMEOUT = float(os.environ.get("DB_REQUEST_TIMEOUT", 6))
+
+# The /stats page (usage and failure counts). Off unless set: GET /stats is a 404.
+# The person viewing the page types this token; it is checked here, on the API.
+# Interim until accounts exist, when it becomes an admin role. Blank (as docker-compose
+# passes it by default) counts as unset.
+STATS_TOKEN = os.environ.get("STATS_TOKEN", "").strip()
+if STATS_TOKEN and len(STATS_TOKEN) < 32:
+    raise RuntimeError("STATS_TOKEN, when set, must be a random string of at least 32 characters.")

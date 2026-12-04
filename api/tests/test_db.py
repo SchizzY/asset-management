@@ -373,3 +373,182 @@ def test_api_login_can_add_a_summary_but_not_edit_it() -> None:
     assert run(_summary_then("SELECT 1", url=URL)) == "allowed"  # insert + read work
     err = run(_summary_then("UPDATE assessment_summaries SET text = 'x' WHERE assessment_id = :id", url=URL))
     assert "permission denied" in err, err
+
+
+# --- migration 0005: the insert-only event log, and the stats queries over it ---------------
+
+INSERT_EVENT = text(
+    "INSERT INTO events (id, type, data) VALUES (gen_random_uuid(), 'submitted', "
+    "'{\"profile\": \"balanced\"}') RETURNING id"
+)
+
+
+async def _event_then(statement: str, url: str | None = None) -> str:
+    async def work(conn):
+        row_id = (await conn.execute(INSERT_EVENT)).scalar_one()
+        return await _try(conn, statement, {"id": row_id})
+
+    return await _in_rolled_back_transaction(work, url or OWNER_URL)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE events SET type = 'submit_failed' WHERE id = :id",
+        "UPDATE events SET data = '{}' WHERE id = :id",
+        "DELETE FROM events WHERE id = :id",
+        "TRUNCATE events",
+    ],
+)
+def test_an_event_can_never_change(statement) -> None:
+    err = run(_event_then(statement))
+    assert "events are immutable" in err, err
+
+
+@pytest.mark.skipif(not _SEPARATE_APP_ROLE, reason="API logs in as the owner (single DATABASE_URL)")
+def test_api_login_can_add_and_read_events_but_not_edit_them() -> None:
+    assert run(_event_then("SELECT * FROM events WHERE id = :id", url=URL)) == "allowed"
+    for statement in ("UPDATE events SET data = '{}' WHERE id = :id", "DELETE FROM events WHERE id = :id",
+                      "TRUNCATE events", "ALTER TABLE events DISABLE TRIGGER USER"):
+        err = run(_event_then(statement, url=URL))
+        assert "permission denied" in err or "must be owner" in err, err
+
+
+@pytest.mark.parametrize(
+    "type_, data, constraint",
+    [
+        ("answers", "{}", "events_type_allowed"),
+        ("SUBMITTED", "{}", "events_type_allowed"),
+        ("submitted", "[1, 2]", "events_data_small"),
+        ("submitted", '{"notes": "' + "x" * 300 + '"}', "events_data_small"),
+    ],
+)
+def test_event_type_and_size_are_checked(type_, data, constraint) -> None:
+    async def work(conn):
+        return await _try(
+            conn, "INSERT INTO events (id, type, data) VALUES (gen_random_uuid(), :t, CAST(:d AS jsonb))",
+            {"t": type_, "d": data},
+        )
+
+    assert constraint in run(_in_rolled_back_transaction(work))
+
+
+def test_record_writes_one_row(monkeypatch) -> None:
+    """events.record through a real session, as the API login, rolled back after."""
+    import uuid
+
+    import db
+    import events
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from conftest import REAL_INSERT
+
+    visit, assessment = uuid.uuid4(), uuid.uuid4()
+
+    async def work(conn):
+        monkeypatch.setattr(events, "_insert", REAL_INSERT)
+        monkeypatch.setattr(
+            db, "SessionLocal",
+            async_sessionmaker(bind=conn, join_transaction_mode="create_savepoint"),
+        )
+        await events.record(
+            "submitted", assessment_id=assessment, visit_id=visit, profile="growth", binding_limit=None
+        )
+        return (await conn.execute(
+            text("SELECT type, assessment_id, data, created_at FROM events WHERE visit_id = :v"),
+            {"v": visit},
+        )).mappings().all()
+
+    [row] = run(_in_rolled_back_transaction(work, URL))
+    assert row["type"] == "submitted" and row["assessment_id"] == assessment
+    assert row["data"] == {"profile": "growth", "binding_limit": None}
+    assert row["created_at"] is not None
+
+
+# Fixture rows dated in the future, so real rows in the database never mix in.
+FUTURE = "2999-06-01T12:00:00+00:00"
+FIXTURE_EVENTS = [
+    # (type, visit, data); visits a-d started, fewer at each step
+    *[("questionnaire_started", v, {}) for v in "abcd"],
+    *[("step_completed", v, {"part": "A"}) for v in "abc"],
+    ("step_completed", "a", {"part": "A"}),  # pressed twice: still one visit
+    *[("step_completed", v, {"part": "B"}) for v in "ab"],
+    *[("step_completed", v, {"part": "C"}) for v in "ab"],
+    *[("review_opened", v, {}) for v in "ab"],
+    ("submitted", "a", {"profile": "balanced", "binding_limit": "loss_up_to_15"}),
+    ("submitted", None, {"profile": "balanced", "binding_limit": None}),  # no visit id (curl)
+    ("submitted", None, {"profile": "growth", "binding_limit": "loss_up_to_15"}),
+    ("submit_failed", "b", {"status": 422}),
+    ("submit_failed", None, {"status": 503}),
+    ("submit_failed", None, {"status": 422}),
+    ("summary_shown", None, {}),
+    ("summary_shown", None, {}),
+    ("summary_rejected", None, {"reason": "unknown_number"}),
+    ("summary_unavailable", None, {}),
+    ("market_data", None, {"source": "live"}),
+    ("market_data", None, {"source": "live"}),
+    ("market_data", None, {"source": "snapshot"}),
+]
+
+
+def _stats_over_fixtures(since: str, old_row: bool = False) -> dict:
+    import json
+    import uuid
+    from datetime import datetime
+
+    import stats
+
+    visits = {v: uuid.uuid4() for v in "abcd"}
+
+    async def work(conn):
+        rows = [(t, v, d, FUTURE) for t, v, d in FIXTURE_EVENTS]
+        if old_row:
+            rows.append(("submitted", None, {"profile": "aggressive", "binding_limit": None},
+                         "2999-01-01T00:00:00+00:00"))
+        for t, v, d, at in rows:
+            await conn.execute(
+                text("INSERT INTO events (id, created_at, type, visit_id, data) "
+                     "VALUES (gen_random_uuid(), :at, :t, :v, CAST(:d AS jsonb))"),
+                {"at": datetime.fromisoformat(at), "t": t, "v": visits.get(v), "d": json.dumps(d)},
+            )
+        session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint")
+        try:
+            return await stats.compute(session, datetime.fromisoformat(since))
+        finally:
+            await session.close()
+
+    return run(_in_rolled_back_transaction(work, URL))
+
+
+def test_stats_queries_on_fixture_rows() -> None:
+    out = _stats_over_fixtures("2999-05-01T00:00:00+00:00", old_row=True)
+    assert [(s["step"], s["visits"], s["drop_off_pct"]) for s in out["funnel"]] == [
+        ("started", 4, None), ("part_a", 3, 25.0), ("part_b", 2, 33.3),
+        ("part_c", 2, 0.0), ("review", 2, 0.0), ("submitted", 1, 50.0),
+    ]
+    assert out["submissions"] == 3  # all submissions, with or without a visit id; not the old row
+    assert out["profiles"] == [
+        {"value": "balanced", "count": 2, "pct": 66.7},
+        {"value": "growth", "count": 1, "pct": 33.3},
+    ]
+    assert out["binding_limits"][0] == {"value": "loss_up_to_15", "count": 2, "pct": 66.7}
+    assert out["binding_limits"][1]["value"] is None
+    assert out["summaries"] == {
+        "total": 4, "shown": 2, "rejected": 1, "unavailable": 1,
+        "shown_pct": 50.0, "rejected_pct": 25.0, "unavailable_pct": 25.0,
+    }
+    assert out["summary_rejections"] == [{"value": "unknown_number", "count": 1, "pct": 100.0}]
+    assert out["market_data"] == [
+        {"value": "live", "count": 2, "pct": 66.7},
+        {"value": "snapshot", "count": 1, "pct": 33.3},
+    ]
+    assert out["submit_failures"] == [
+        {"value": "422", "count": 2, "pct": 66.7},
+        {"value": "503", "count": 1, "pct": 33.3},
+    ]
+
+
+def test_stats_period_leaves_older_rows_out() -> None:
+    included = _stats_over_fixtures("2998-01-01T00:00:00+00:00", old_row=True)
+    assert included["submissions"] == 4
+    after = _stats_over_fixtures("2999-07-01T00:00:00+00:00", old_row=True)
+    assert after["submissions"] == 0 and after["funnel"][0]["visits"] == 0

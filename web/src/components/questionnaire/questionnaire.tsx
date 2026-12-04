@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { track } from "@/lib/events/track";
 import { REVIEW, hasAnswers, useDraft } from "@/lib/questionnaire/draft";
 import {
   STEPS,
@@ -24,12 +25,23 @@ const STEP_CHANGE_GUARD_MS = 500;
 
 type Submission = ReturnType<typeof toSubmission>;
 
+/** This visit's id for /stats; the first call of a visit counts it as started
+ * (a reload restores the draft and is the same visit). */
+function currentVisit(): string {
+  const { visitId, isNew } = useDraft.getState().startVisit();
+  if (isNew) track({ type: "questionnaire_started", visitId });
+  return visitId;
+}
+
 function useDraftAutosave(form: UseFormReturn<QuestionnaireValues>, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     return form.subscribe({
       formState: { values: true },
-      callback: ({ values }) => useDraft.getState().setValues(values),
+      callback: ({ values }) => {
+        useDraft.getState().setValues(values);
+        if (hasAnswers(values)) currentVisit(); // after Start over, the next answer starts a visit
+      },
     });
   }, [form, enabled]);
 }
@@ -52,6 +64,7 @@ export function Questionnaire() {
   const inFlight = useRef(false);
 
   useDraftAutosave(form, !submitted);
+  useEffect(() => void currentVisit(), []);
 
   const scrollToTop = () =>
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth" }));
@@ -73,8 +86,11 @@ export function Questionnaire() {
 
   const next = async () => {
     const fields = STEPS[step].fields;
-    if (await form.trigger(fields)) goTo(step + 1);
-    else focusFirstError(fields);
+    if (!(await form.trigger(fields))) return focusFirstError(fields);
+    const visitId = currentVisit();
+    track({ type: "step_completed", visitId, part: STEPS[step].id });
+    if (step + 1 === REVIEW) track({ type: "review_opened", visitId });
+    goTo(step + 1);
   };
 
   const startOver = () => {
@@ -87,11 +103,12 @@ export function Questionnaire() {
 
   const send = async (values: QuestionnaireValues) => {
     const payload = toSubmission(values);
+    const visitId = currentVisit();
     let res: Response;
     try {
       res = await fetch("/api/assessments", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Visit-Id": visitId },
         body: JSON.stringify(payload),
       });
     } catch {

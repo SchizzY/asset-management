@@ -70,6 +70,10 @@ Optional rate-limit settings for the web server (in `web/.env.local`; defaults s
 | `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that puts the caller's address last in `X-Forwarded-For` (by setting or appending it). Then each IP gets its own allowance. Unset, everyone shares one. |
 | `RATE_LIMIT_SHARED_MULTIPLIER` | 10 | When everyone shares one allowance: the per-minute limits are multiplied by this, and there is no daily cap |
 
+Optional: set the same `STATS_TOKEN` (32+ random characters) in `api/.env` and
+`web/.env.local` to turn on http://localhost:3000/stats, a page of usage and
+failure counts. You type the token once. Without it, `/stats` is a 404.
+
 **Tests:**
 
 ```sh
@@ -96,6 +100,13 @@ cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-i
   reports it (`TRUST_PROXY=1`). Otherwise everyone shares one, larger,
   per-minute allowance. Next:
   sign-in, results tied to the customer, and limits counted per signed-in user.
+
+  unguessable id). Answers are not tied to a person, and there is no rate
+  limiting. Next: sign-in, results tied to the customer, and rate limits on the
+  Next route.
+- **Stats behind a shared token.** `/stats` counts how far people get and what
+  fails, from an insert-only event log that holds codes only, never answers.
+  Access is one shared `STATS_TOKEN` for now. Next: an admin role once accounts exist.
 - **Fund-list gaps are disclosed, not solved.**
   - There are no currency-hedged funds, so EUR and GBP customers carry US-dollar
     risk. The results page warns about it, prominently for cautious profiles.

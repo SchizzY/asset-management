@@ -1,14 +1,18 @@
+import hmac
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import config
+import events
 import market_data
 import recommendation
 import scoring
+import stats
 import summary
 from db import deadline, get_session
 from models import Assessment, AssessmentSummary
@@ -17,9 +21,11 @@ from schemas import (
     AssessmentCreated,
     AssessmentRequest,
     AssessmentResult,
+    EventIn,
     Holding,
     MarketDataOut,
     Portfolio,
+    StatsOut,
     SummaryOut,
 )
 
@@ -35,7 +41,10 @@ def hello() -> dict[str, str]:
 
 @router.post("/assessments", status_code=status.HTTP_201_CREATED)
 async def create_assessment(
-    payload: AssessmentRequest, session: AsyncSession = Depends(get_session)
+    payload: AssessmentRequest,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+    x_visit_id: str | None = Header(None),
 ) -> AssessmentCreated:
     # Our clock, never the client's: age is taken on this date, and created_at
     # is the same instant so the row shows which day it was scored on.
@@ -68,6 +77,11 @@ async def create_assessment(
     log.info(
         "stored assessment id=%s input_version=%d scoring=%s recommendation=%s currency=%s",
         row.id, row.input_version, result.version, portfolio.version, payload.base_currency,
+    )
+    # After the response is sent, in its own short insert: never slows or fails the submit.
+    background.add_task(
+        events.record, "submitted", assessment_id=row.id, visit_id=events.parse_visit_id(x_visit_id),
+        profile=result.profile, binding_limit=(record["binding_limit"] or {}).get("code"),
     )
     return AssessmentCreated(
         id=row.id,
@@ -138,9 +152,13 @@ async def _load(assessment_id: str, session: AsyncSession) -> AssessmentResult:
 
 @router.get("/assessments/{assessment_id}")
 async def get_assessment(
-    assessment_id: str, session: AsyncSession = Depends(get_session)
+    assessment_id: str, background: BackgroundTasks, session: AsyncSession = Depends(get_session)
 ) -> AssessmentResult:
-    return await _load(assessment_id, session)
+    result = await _load(assessment_id, session)
+    background.add_task(
+        events.record, "market_data", assessment_id=result.id, source=result.market_data.source
+    )
+    return result
 
 
 def _summary_out(row: AssessmentSummary) -> SummaryOut:
@@ -151,7 +169,7 @@ def _summary_out(row: AssessmentSummary) -> SummaryOut:
 
 @router.get("/assessments/{assessment_id}/summary")
 async def get_summary(
-    assessment_id: str, session: AsyncSession = Depends(get_session)
+    assessment_id: str, background: BackgroundTasks, session: AsyncSession = Depends(get_session)
 ) -> SummaryOut:
     """The "In plain words" AI summary: the stored one, or written now and stored.
 
@@ -159,18 +177,25 @@ async def get_summary(
     failed summary.check); nothing is stored then, so a later visit can try again.
     """
     result = await _load(assessment_id, session)
+
+    def note(kind: str, **data: str) -> None:
+        background.add_task(events.record, kind, assessment_id=result.id, **data)
+
     async with deadline():
         stored = await session.get(AssessmentSummary, result.id)
     if stored is not None:
+        note("summary_shown")
         return _summary_out(stored)
 
     given = summary.facts(result)
     text = await summary.generate(given)  # bounded by summary.TIMEOUT_S, never raises
     if text is None:
+        note("summary_unavailable")
         return SummaryOut()
     problem = summary.check(text, given)
     if problem:
         log.warning("summary rejected for id=%s: %s", result.id, problem)
+        note("summary_rejected", reason=summary.reject_category(problem))
         return SummaryOut()
 
     row = AssessmentSummary(
@@ -190,6 +215,46 @@ async def get_summary(
         await session.rollback()
         async with deadline():
             stored = await session.get(AssessmentSummary, result.id)
-        return _summary_out(stored) if stored else SummaryOut()
+        if stored is None:
+            return SummaryOut()
+        note("summary_shown")
+        return _summary_out(stored)
     log.info("stored summary id=%s model=%s prompt=%s", result.id, row.model, row.prompt_version)
+    note("summary_shown")
     return _summary_out(row)
+
+
+@router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
+async def post_event(event: EventIn) -> Response:
+    """A questionnaire step reported by the browser. Always 204 once valid: a write
+    that fails is logged and dropped, never reported back."""
+    data = {"part": event.part} if event.part else {}
+    await events.record(event.type, visit_id=event.visit_id, **data)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- stats ----------
+
+
+def require_stats_token(x_stats_token: str = Header("")) -> None:
+    """Interim access to /stats until accounts exist (then: an admin role).
+
+    Off (404) unless STATS_TOKEN is set; a missing or wrong token is a 403. On top of
+    the X-API-Key every route needs.
+    """
+    if not config.STATS_TOKEN:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
+    if not hmac.compare_digest(x_stats_token.encode(), config.STATS_TOKEN.encode()):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong or missing stats token.")
+
+
+@router.get("/stats", dependencies=[Depends(require_stats_token)])
+async def get_stats(
+    days: int | None = Query(None, ge=1, le=3650),
+    session: AsyncSession = Depends(get_session),
+) -> StatsOut:
+    """Counts over the last `days` days, or all time when it's left out."""
+    now = datetime.now(UTC)
+    async with deadline():
+        counts = await stats.compute(session, now - timedelta(days=days) if days else None)
+    return StatsOut.model_validate({**counts, "days": days, "generated_at": now})

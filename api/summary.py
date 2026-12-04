@@ -189,6 +189,21 @@ def check(text: str, given: dict[str, Any]) -> str | None:
     return None
 
 
+# What /stats shows for a rejected summary: the kind of problem, never the text.
+_REJECT_CATEGORIES = {
+    "empty": "empty",
+    "too long": "too_long",
+    "advice wording": "advice_wording",
+    "number not in the facts": "unknown_number",
+    "unknown ticker-like word": "unknown_ticker",
+}
+
+
+def reject_category(problem: str) -> str:
+    """check()'s answer reduced to a fixed code, e.g. "unknown_number"."""
+    return _REJECT_CATEGORIES.get(problem.split(":")[0], "other")
+
+
 # ---------- the model ----------
 
 _failed_at: float | None = None

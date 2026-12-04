@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, func
+from sqlalchemy import DateTime, ForeignKey, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -58,3 +58,24 @@ class AssessmentSummary(Base):
     # Exactly what the model was given: the summary can only use these facts.
     facts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class Event(Base):
+    """One thing that happened, for the /stats page (migration 0005). Codes only,
+    never answers or anything personal; insert-only like assessments. The type
+    allow-list and size limit are CHECKs in the migration. See events.py."""
+
+    __tablename__ = "events"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    type: Mapped[str] = mapped_column(Text, nullable=False)
+    # No foreign key: a lost or early event must never block the record it describes.
+    assessment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Random id kept with the browser's questionnaire draft; counts the funnel per visit.
+    visit_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
