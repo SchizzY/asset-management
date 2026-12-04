@@ -82,9 +82,7 @@ def reset() -> None:
     """Forget the cached database result (tests; each test may run its own event loop)."""
     global _last_check, _lock
     _last_check = None
-    STARTED_AT = time.time()
-
-_lock = asyncio.Lock()
+    _lock = asyncio.Lock()
 
 
 async def _checks() -> dict[str, str]:

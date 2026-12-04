@@ -146,6 +146,9 @@ docker compose run --rm --no-deps web node scripts/admin.mts list
 It takes effect on your next page load: no restart, no signing out. Your account
 page then shows "Open the admin page".
 
+Emails aren't verified, so check it's really your account: the grant command
+prints when the account was created. If that isn't when you signed up, revoke it.
+
 **Tests:**
 
 ```sh

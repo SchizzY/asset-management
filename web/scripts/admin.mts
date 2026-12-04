@@ -19,11 +19,14 @@ try {
     );
     console.log(rows.length ? rows.map((r) => r.email).join("\n") : "No admins yet.");
   } else if ((command === "grant" || command === "revoke") && email) {
-    const { rows } = await db.query(`SELECT id FROM "user" WHERE email = $1`, [email]);
+    const { rows } = await db.query(`SELECT id, "createdAt" FROM "user" WHERE email = $1`, [email]);
     if (rows.length === 0) fail(`No account with the email ${email}. Sign up on the website first.`);
     if (command === "grant") {
       await db.query("INSERT INTO admins (user_id) VALUES ($1) ON CONFLICT DO NOTHING", [rows[0].id]);
+      // Emails aren't verified, so anyone could have signed up with this one first.
+      const created = new Date(rows[0].createdAt).toISOString().slice(0, 16).replace("T", " ");
       console.log(`${email} is now an admin.`);
+      console.log(`That account was created ${created} UTC. If that wasn't you, revoke it now.`);
     } else {
       const { rowCount } = await db.query("DELETE FROM admins WHERE user_id = $1", [rows[0].id]);
       console.log(rowCount ? `${email} is no longer an admin.` : `${email} wasn't an admin.`);

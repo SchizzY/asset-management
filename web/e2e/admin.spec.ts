@@ -74,7 +74,9 @@ test.describe("an admin", () => {
     expect(await status(page, "/admin")).toBe(404);
 
     const granted = adminCommand("grant", email.toUpperCase()); // emails match case-insensitively
-    expect(granted).toEqual({ code: 0, out: `${email} is now an admin.\n` });
+    expect(granted.code).toBe(0);
+    expect(granted.out).toContain(`${email} is now an admin.\n`);
+    expect(granted.out).toMatch(/That account was created \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
     expect(adminCommand("grant", email).code).toBe(0); // again: no error
     expect(adminCommand("list").out).toContain(email);
 
