@@ -1,8 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
 /**
- * Browser tests for the questionnaire. The API is mocked inside each test, so
- * only the Next app needs to be running.
+ * Browser tests for the questionnaire and results. The API is mocked inside each
+ * test, so only the Next app needs to be running. The one "full stack" test talks
+ * to the real API and database instead; it runs only with E2E_FULL_STACK=1.
  *
  *   pnpm build && pnpm test:e2e         starts `next start` on :3000 and uses a local browser
  *                                       (install one with `pnpm exec playwright install chromium`)

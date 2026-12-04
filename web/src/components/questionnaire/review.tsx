@@ -85,12 +85,16 @@ export function Review({ values: v, onEdit }: { values: QuestionnaireValues; onE
             {rows.map(([name, label, value]) => (
               <div
                 key={name}
-                className="grid gap-1 border-b border-border py-3 text-sm sm:grid-cols-[3rem_1fr_1fr] sm:gap-6"
+                // Same columns as before (3rem number, then two equal halves), but the
+                // number sits inside <dt>: a <dl> group may only hold <dt> and <dd>.
+                className="grid gap-1 border-b border-border py-3 text-sm sm:grid-cols-[1fr_calc((100%-6rem)/2)] sm:gap-6"
               >
-                <span className="hidden font-mono text-xs text-muted-foreground sm:block sm:pt-0.5">
-                  {NUMBER[name] ? String(NUMBER[name]).padStart(2, "0") : "—"}
-                </span>
-                <dt className="text-muted-foreground">{label}</dt>
+                <dt className="flex gap-6 text-muted-foreground">
+                  <span aria-hidden className="hidden w-12 shrink-0 font-mono text-xs sm:block sm:pt-0.5">
+                    {NUMBER[name] ? String(NUMBER[name]).padStart(2, "0") : "—"}
+                  </span>
+                  {label}
+                </dt>
                 <dd className="whitespace-pre-wrap">{value}</dd>
               </div>
             ))}
