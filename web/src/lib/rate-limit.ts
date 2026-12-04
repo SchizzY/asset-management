@@ -173,9 +173,15 @@ export function clientKey(
   { userId, env = process.env }: { userId?: string; env?: Env } = {},
 ): string {
   if (userId) return `user:${userId}`;
-  if (env.TRUST_PROXY !== "1") return SHARED_CLIENT;
+  const ip = trustedClientIp(headers, env);
+  return ip ? `ip:${ip}` : SHARED_CLIENT;
+}
+
+/** The caller's address when we can trust it (TRUST_PROXY=1, see clientKey), else null. */
+export function trustedClientIp(headers: Headers, env: Env = process.env): string | null {
+  if (env.TRUST_PROXY !== "1") return null;
   const hop = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim().toLowerCase();
-  return hop && isIP(hop) ? `ip:${hop}` : SHARED_CLIENT;
+  return hop && isIP(hop) ? hop : null;
 }
 
 // ---------- HTTP ----------

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,7 +16,8 @@ const COPY = {
 } as const;
 
 /** Better Auth's error codes, in plain words. Anything else gets a generic line. */
-function message(code: string | undefined, mode: Mode): string {
+function message(code: string | undefined, mode: Mode, status?: number): string {
+  if (status === 429) return "Too many tries. Please wait a minute and try again.";
   switch (code) {
     case "INVALID_EMAIL_OR_PASSWORD":
       return "That email and password don't match an account.";
@@ -36,8 +37,14 @@ function message(code: string | undefined, mode: Mode): string {
   }
 }
 
+const noop = () => () => {};
+
+/** False in the server HTML, true once React runs in the browser. */
+const useHydrated = () => useSyncExternalStore(noop, () => true, () => false);
+
 export function AuthForm({ mode, next }: { mode: Mode; next: string }) {
   const router = useRouter();
+  const hydrated = useHydrated();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const copy = COPY[mode];
@@ -56,7 +63,7 @@ export function AuthForm({ mode, next }: { mode: Mode; next: string }) {
           ? await authClient.signIn.email({ email, password })
           : await authClient.signUp.email({ email, password, name: "" });
       if (error) {
-        setError(message(error.code, mode));
+        setError(message(error.code, mode, error.status));
         return;
       }
       router.replace(next);
@@ -72,7 +79,9 @@ export function AuthForm({ mode, next }: { mode: Mode; next: string }) {
   const otherHref = `${other}${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}`;
 
   return (
-    <form onSubmit={onSubmit} className="max-w-md py-12 sm:py-16">
+    // method="post" and a disabled button until hydrated: a submit before the page's
+    // script runs must never put the password in the URL as a GET query.
+    <form method="post" onSubmit={onSubmit} className="max-w-md py-12 sm:py-16">
       <h1 className="text-4xl sm:text-5xl">{copy.title}</h1>
       <p className="mt-3 text-muted-foreground">
         {mode === "sign-in"
@@ -105,7 +114,7 @@ export function AuthForm({ mode, next }: { mode: Mode; next: string }) {
       <p role="alert" aria-live="polite" className="mt-4 min-h-5 text-sm text-destructive">
         {error}
       </p>
-      <Button type="submit" className="mt-2 h-11 px-6" disabled={pending}>
+      <Button type="submit" className="mt-2 h-11 px-6" disabled={pending || !hydrated}>
         {pending ? copy.busy : copy.button}
       </Button>
       <p className="mt-8 text-sm text-muted-foreground">
