@@ -15,6 +15,19 @@ words, with live fund figures (or snapshot figures when Yahoo is unavailable).
 
 ## How to run it
 
+With Docker (Compose v2.17 or later):
+
+```sh
+cp .env.example .env      # fill in the API key and the three database passwords
+docker compose up --build
+```
+
+Open http://localhost:3000. The first start builds the images and sets up the
+database; your results are kept in a Docker volume between restarts.
+`docker compose down -v` deletes them.
+
+### Without Docker
+
 Needs Python 3.12+, [Poetry](https://python-poetry.org), Node 20+, pnpm, and
 Postgres 14+.
 

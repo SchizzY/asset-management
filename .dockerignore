@@ -1,0 +1,8 @@
+# Only universe.json and snapshot.json are used from the repo root (the api image's
+# `repo` context); the api and web images use their own folders and .dockerignore.
+**/node_modules
+**/.venv
+**/.next
+**/.env
+**/.env.*
+.git

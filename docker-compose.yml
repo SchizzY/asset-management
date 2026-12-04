@@ -1,0 +1,96 @@
+# One-command setup: `cp .env.example .env`, fill it in, `docker compose up`.
+# Then open http://localhost:3000. Only the proxy (in front of web) is published.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: asset-management
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d asset-management"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: creates the owner role, runs the migrations as it, then creates the
+  # API's restricted login. Safe to run on every `up`.
+  migrate:
+    image: asset-management-api
+    build:
+      context: api
+      additional_contexts:
+        repo: .
+    command: ["sh", "docker/migrate.sh"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD in .env}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in .env}
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset-management:${DB_OWNER_PASSWORD}@db:5432/asset-management
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: asset-management-api
+    build:
+      context: api
+      additional_contexts:
+        repo: .
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY in .env}
+      DATABASE_URL: postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@db:5432/asset-management
+      # The web container calls http://api:8001, so "api" must be an allowed host.
+      ALLOWED_HOSTS: api,localhost,127.0.0.1
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    healthcheck:
+      # /health needs no API key; 127.0.0.1 is in ALLOWED_HOSTS.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build: web
+    environment:
+      API_URL: http://api:8001
+      API_KEY: ${API_KEY}
+      # Only the proxy can reach web, and it sets X-Forwarded-For itself.
+      TRUST_PROXY: "1"
+      RATE_LIMIT_SUBMIT_PER_MINUTE: ${RATE_LIMIT_SUBMIT_PER_MINUTE:-10}
+      RATE_LIMIT_SUBMIT_PER_DAY: ${RATE_LIMIT_SUBMIT_PER_DAY:-50}
+      RATE_LIMIT_RESULTS_PER_MINUTE: ${RATE_LIMIT_RESULTS_PER_MINUTE:-60}
+      RATE_LIMIT_EVENTS_PER_MINUTE: ${RATE_LIMIT_EVENTS_PER_MINUTE:-120}
+      STATS_TOKEN: ${STATS_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # nginx in front of web: sets X-Forwarded-For to the real client address.
+  proxy:
+    image: nginx:1.29-alpine
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "3000:80"
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:

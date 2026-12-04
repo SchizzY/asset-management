@@ -1,0 +1,22 @@
+#!/bin/sh
+# Database setup for docker compose (the `migrate` service). Runs on every `up`;
+# each step is a no-op when already done.
+set -eu
+
+# As the postgres superuser: the owner role, and the database handed to it.
+export PGHOST=db PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD" PGDATABASE=asset-management
+psql -q -v ON_ERROR_STOP=1 -v owner_password="$DB_OWNER_PASSWORD" <<'SQL'
+SELECT format('CREATE ROLE asset-management LOGIN PASSWORD %L', :'owner_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'asset-management') \gexec
+ALTER DATABASE asset-management OWNER TO asset-management;
+SQL
+
+# As the owner (MIGRATIONS_DATABASE_URL).
+alembic upgrade head
+
+# The API's login, once. Tables from later migrations reach it through the
+# default privileges that script sets.
+if [ -z "$(psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'asset_management_app'")" ]; then
+  psql -q -v ON_ERROR_STOP=1 -v app_password="$DB_APP_PASSWORD" -f scripts/create_app_role.sql
+  echo "Created the asset_management_app login."
+fi
