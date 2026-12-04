@@ -29,8 +29,9 @@ psql -d asset-management -v app_password='…' -f scripts/create_app_role.sql   
 ```
 
 The last step creates `asset_management_app`, the login the API uses: it can read and
-insert, nothing else. For a quick local try you can skip it: point
-`DATABASE_URL` at the owner login and leave `MIGRATIONS_DATABASE_URL` unset.
+insert, nothing else, and row-level security shows it only the signed-in user's
+results. Don't skip it: the API refuses to start as the owner, a superuser or a
+`BYPASSRLS` role, because row-level security wouldn't apply to them.
 
 **2. API** (port 8001):
 

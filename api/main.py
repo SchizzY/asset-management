@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import config
 import events
-from db import engine
+import db
 from health import router as health_router
 from router import router
 from schemas import AssessmentRequest
@@ -31,8 +31,9 @@ log = logging.getLogger("asset-management.api")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    await db.check_login(db.engine)  # refuses to start as the owner: RLS would be off
     yield
-    await engine.dispose()
+    await db.engine.dispose()
 
 
 app = FastAPI(title="Asset Management API", lifespan=lifespan)

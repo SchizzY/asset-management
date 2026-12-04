@@ -17,8 +17,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import scoring
-from conftest import API_KEY
-from db import get_session
+from conftest import API_KEY, TEST_USER
+from db import get_session, scope_to_user
 from main import app
 
 ENV = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
@@ -50,20 +50,30 @@ RECOMMENDED = (
     ", 'recommendation_v1', "
     "'{\"profile\": \"balanced\", \"version\": \"recommendation_v1\"}'"
 )
+# Owned by whoever the transaction runs as (app.user_id), as the API writes it.
 INSERT_SCORED = text(
     "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring, "
-    "recommendation_version, recommendation) "
+    "recommendation_version, recommendation, user_id) "
     "VALUES (gen_random_uuid(), 1, '{\"test\": true}', 'balanced', 'scoring_v1', "
-    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED + ") RETURNING id"
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED
+    + ", current_setting('app.user_id', true)) RETURNING id"
 )
+# Users in these tests. USER_A is also who the app runs as (conftest's TEST_USER).
+USER_A = TEST_USER
+USER_B = "dbTestUserB00000000000000000000b"
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-async def _in_rolled_back_transaction(work, url=None):
-    """Run `work(conn)` inside one transaction that is always rolled back.
+async def as_user(conn, user_id: str | None) -> None:
+    """Run the rest of the current transaction as `user_id` (None: no user)."""
+    await conn.execute(text("SELECT set_config('app.user_id', :u, true)"), {"u": user_id or ""})
+
+
+async def _in_rolled_back_transaction(work, url=None, user: str | None = USER_A):
+    """Run `work(conn)` inside one transaction that is always rolled back, as `user`.
 
     The table is immutable, so a committed test row could never be removed.
     """
@@ -72,6 +82,7 @@ async def _in_rolled_back_transaction(work, url=None):
         async with engine.connect() as conn:
             outer = await conn.begin()
             try:
+                await as_user(conn, user)
                 return await work(conn)
             finally:
                 await outer.rollback()
@@ -103,7 +114,8 @@ async def _insert_then(statement: str, url: str | None = None) -> str:
 
 
 async def _count() -> int:
-    engine = create_async_engine(URL)
+    """All rows, as the owner (the API login sees only its user's)."""
+    engine = create_async_engine(OWNER_URL)
     try:
         async with engine.connect() as conn:
             return (await conn.execute(text("SELECT count(*) FROM assessments"))).scalar_one()
@@ -118,6 +130,7 @@ async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
         session = AsyncSession(
             bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
         )
+        scope_to_user(session, TEST_USER)  # as get_session does; the app runs as TEST_USER
 
         async def real_session():
             yield session
@@ -134,7 +147,7 @@ async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
             await conn.execute(
                 text(
                     "SELECT created_at, input_version, inputs, profile, scoring_version, scoring, "
-                    "recommendation_version, recommendation FROM assessments WHERE id = :id"
+                    "recommendation_version, recommendation, user_id FROM assessments WHERE id = :id"
                 ),
                 {"id": res.json()["id"]},
             )
@@ -197,8 +210,8 @@ def test_truncate_is_rejected() -> None:
 )
 def test_new_rows_must_carry_a_consistent_score(columns, values) -> None:
     statement = (
-        f"INSERT INTO assessments (id, input_version, inputs{columns}) "
-        f"VALUES (gen_random_uuid(), 1, '{{}}'{values})"
+        f"INSERT INTO assessments (id, input_version, inputs, user_id{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{values})"
     )
 
     async def work(conn):
@@ -213,6 +226,7 @@ def test_post_stores_score_with_answers(payload) -> None:
     assert res.status_code == 201
     body = res.json()
     assert row["inputs"] == payload
+    assert row["user_id"] == TEST_USER  # the signed-in user, from the token
     assert row["profile"] == body["profile"] == row["scoring"]["profile"]
     assert row["scoring_version"] == body["scoringVersion"] == scoring.VERSION
     assert body["reasons"] == scoring.explain(row["scoring"])
@@ -298,8 +312,8 @@ SCORED_VALUES = ", 'balanced', 'scoring_v1', '{\"profile\": \"balanced\", \"vers
 )
 def test_new_rows_must_carry_a_consistent_portfolio(columns, values) -> None:
     statement = (
-        f"INSERT INTO assessments (id, input_version, inputs{SCORED_COLUMNS}{columns}) "
-        f"VALUES (gen_random_uuid(), 1, '{{}}'{SCORED_VALUES}{values})"
+        f"INSERT INTO assessments (id, input_version, inputs, user_id{SCORED_COLUMNS}{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{SCORED_VALUES}{values})"
     )
 
     async def work(conn):
@@ -552,3 +566,241 @@ def test_stats_period_leaves_older_rows_out() -> None:
     assert included["submissions"] == 4
     after = _stats_over_fixtures("2999-07-01T00:00:00+00:00", old_row=True)
     assert after["submissions"] == 0 and after["funnel"][0]["visits"] == 0
+
+
+# --- migration 0006: each user sees only their own rows (row-level security) ---------------
+# These run as the API login; the owner bypasses RLS, so they need a separate app role.
+
+needs_app_role = pytest.mark.skipif(
+    not _SEPARATE_APP_ROLE, reason="API logs in as the owner (single DATABASE_URL)"
+)
+
+
+async def _as(conn, user: str | None, statement, params=None):
+    await as_user(conn, user)
+    return (await conn.execute(text(statement) if isinstance(statement, str) else statement,
+                               params or {}))
+
+
+@needs_app_role
+def test_a_user_cannot_read_another_users_assessment_even_with_its_id() -> None:
+    async def work(conn):
+        a_row = (await conn.execute(INSERT_SCORED)).scalar_one()  # as USER_A
+        mine = (await _as(conn, USER_A, "SELECT count(*) FROM assessments WHERE id = :id",
+                          {"id": a_row})).scalar_one()
+        theirs = (await _as(conn, USER_B, "SELECT count(*) FROM assessments WHERE id = :id",
+                            {"id": a_row})).scalar_one()
+        return mine, theirs
+
+    assert run(_in_rolled_back_transaction(work)) == (1, 0)
+
+
+@needs_app_role
+def test_the_api_answers_404_for_another_users_assessment(payload, monkeypatch) -> None:
+    """User A submits through the app; the same id read through the app as user B is a 404."""
+    from auth import current_user
+
+    async def work(conn):
+        session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint",
+                               expire_on_commit=False)
+        who = {"user": USER_A}
+        scope_to_user(session, USER_A)
+
+        async def real_session():
+            yield session
+
+        app.dependency_overrides[get_session] = real_session
+        app.dependency_overrides[current_user] = lambda: who["user"]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://localhost",
+                                     headers={"X-API-Key": API_KEY}) as client:
+            created = await client.post("/assessments", json=payload)
+            own = await client.get(f"/assessments/{created.json()['id']}")
+            await session.close()
+            # A new request for user B: a fresh session on the same connection.
+            b_session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint")
+            scope_to_user(b_session, USER_B)
+
+            async def b_real_session():
+                yield b_session
+
+            app.dependency_overrides[get_session] = b_real_session
+            who["user"] = USER_B
+            other = await client.get(f"/assessments/{created.json()['id']}")
+            other_summary = await client.get(f"/assessments/{created.json()['id']}/summary")
+            await b_session.close()
+        return created.status_code, own.status_code, other.status_code, other_summary.status_code
+
+    assert run(_in_rolled_back_transaction(work)) == (201, 200, 404, 404)
+
+
+@needs_app_role
+def test_with_no_user_set_every_query_returns_nothing() -> None:
+    async def work(conn):
+        await conn.execute(INSERT_SCORED)
+        unset = (await _as(conn, None, "SELECT count(*) FROM assessments")).scalar_one()
+        # A connection that never set app.user_id at all reads NULL, not ''.
+        await conn.execute(text("RESET app.user_id"))
+        never = (await conn.execute(text("SELECT count(*) FROM assessments"))).scalar_one()
+        summaries = (await conn.execute(text("SELECT count(*) FROM assessment_summaries"))).scalar_one()
+        return unset, never, summaries
+
+    assert run(_in_rolled_back_transaction(work)) == (0, 0, 0)
+
+
+INSERT_FOR = (
+    "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring, "
+    "recommendation_version, recommendation, user_id) "
+    "VALUES (gen_random_uuid(), 1, '{}', 'balanced', 'scoring_v1', "
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED + ", :owner)"
+)
+
+
+@needs_app_role
+@pytest.mark.parametrize("owner", [USER_B, None, ""])
+def test_an_insert_for_someone_else_or_no_one_is_refused(owner) -> None:
+    """Running as user A, a row owned by B, by nobody or by '' is refused (42501)."""
+    async def work(conn):
+        try:
+            async with conn.begin_nested():
+                await conn.execute(text(INSERT_FOR), {"owner": owner})
+            return "allowed"
+        except DBAPIError as e:
+            return e.orig.sqlstate if hasattr(e.orig, "sqlstate") else str(e.orig)
+
+    assert run(_in_rolled_back_transaction(work)) == "42501"
+
+
+def test_an_unowned_insert_is_refused_even_by_the_owner() -> None:
+    """The NOT VALID check binds every new row, whoever writes it."""
+    async def work(conn):
+        return await _try(conn, text(INSERT_FOR), {"owner": None})
+
+    assert "assessments_owned" in run(_in_rolled_back_transaction(work, OWNER_URL))
+
+
+async def _summary_for(conn, assessment_id) -> str:
+    return await _try(
+        conn,
+        "INSERT INTO assessment_summaries (assessment_id, prompt_version, model, facts, text) "
+        "VALUES (:id, 'summary_test', 'test-model', '{}', 'A summary.')",
+        {"id": assessment_id},
+    )
+
+
+@needs_app_role
+def test_a_user_cannot_add_or_read_a_summary_of_another_users_assessment() -> None:
+    async def work(conn):
+        a_row = (await conn.execute(INSERT_SCORED)).scalar_one()  # A's assessment
+        await as_user(conn, USER_B)
+        b_insert = await _summary_for(conn, a_row)
+        await as_user(conn, USER_A)
+        a_insert = await _summary_for(conn, a_row)
+        a_reads = (await conn.execute(text("SELECT count(*) FROM assessment_summaries "
+                                           "WHERE assessment_id = :id"), {"id": a_row})).scalar_one()
+        await as_user(conn, USER_B)
+        b_reads = (await conn.execute(text("SELECT count(*) FROM assessment_summaries "
+                                           "WHERE assessment_id = :id"), {"id": a_row})).scalar_one()
+        return b_insert, a_insert, a_reads, b_reads
+
+    b_insert, a_insert, a_reads, b_reads = run(_in_rolled_back_transaction(work))
+    assert "row-level security" in b_insert, b_insert
+    assert (a_insert, a_reads, b_reads) == ("allowed", 1, 0)
+
+
+def test_old_anonymous_rows_are_invisible_to_every_user() -> None:
+    """Rows from before accounts have no owner. Made here as the owner, the only way such a
+    row can exist now (dropping the 0006 check inside the rolled-back transaction), then
+    looked at with RLS forced on the owner too, so the policies decide as for the API."""
+
+    async def work(conn):
+        await conn.execute(text("ALTER TABLE assessments DROP CONSTRAINT assessments_owned"))
+        old = (await conn.execute(text(INSERT_FOR + " RETURNING id"), {"owner": None})).scalar_one()
+        await conn.execute(text("ALTER TABLE assessments FORCE ROW LEVEL SECURITY"))
+        seen = []
+        for user in (USER_A, USER_B, None, ""):
+            await as_user(conn, user)
+            seen.append((await conn.execute(
+                text("SELECT count(*) FROM assessments WHERE id = :id"), {"id": old})).scalar_one())
+        return seen
+
+    assert run(_in_rolled_back_transaction(work, OWNER_URL)) == [0, 0, 0, 0]
+
+
+@needs_app_role
+def test_the_user_is_set_per_transaction_and_never_leaks_to_the_next_request() -> None:
+    """Real commits on one pooled connection (no outer test transaction, so nothing is
+    written): every new transaction in the session runs as the user again, as in
+    get_summary's commit -> rollback -> read path; and the next request on the same
+    connection, without the hook, runs as no one and sees no rows.
+
+    (The test transactions elsewhere can't show this: their savepoints keep the setting.)"""
+    from sqlalchemy.pool import StaticPool
+
+    async def scenario():
+        engine = create_async_engine(URL, poolclass=StaticPool)
+        try:
+            session = AsyncSession(bind=engine)
+            scope_to_user(session, USER_A)
+            seen = []
+            q = text("SELECT current_setting('app.user_id', true)")
+            seen.append((await session.execute(q)).scalar_one())
+            await session.commit()
+            seen.append((await session.execute(q)).scalar_one())  # new transaction, set again
+            await session.rollback()
+            seen.append((await session.execute(q)).scalar_one())  # and again after a rollback
+            await session.close()
+            async with engine.connect() as conn:  # same single connection, no hook
+                seen.append((await conn.execute(q)).scalar_one())
+                seen.append((await conn.execute(text("SELECT count(*) FROM assessments"))).scalar_one())
+            return seen
+        finally:
+            await engine.dispose()
+
+    assert run(scenario()) == [USER_A, USER_A, USER_A, "", 0]
+
+
+def test_the_api_refuses_to_log_in_as_the_owner() -> None:
+    """db.check_login is what main's lifespan runs: as the owner it raises; as the app
+    login it passes."""
+    import db
+
+    async def check(url):
+        engine = db.make_engine(url)
+        try:
+            await db.check_login(engine)
+            return "allowed"
+        except db.PrivilegedLogin as e:
+            return str(e)
+        finally:
+            await engine.dispose()
+
+    assert "row-level security doesn't apply" in run(check(OWNER_URL))
+    if _SEPARATE_APP_ROLE:
+        assert run(check(URL)) == "allowed"
+
+
+def test_the_app_does_not_start_as_the_owner(monkeypatch) -> None:
+    import db
+    from fastapi.testclient import TestClient
+
+    owner_engine = db.make_engine(OWNER_URL)
+    monkeypatch.setattr(db, "engine", owner_engine)
+    with pytest.raises(db.PrivilegedLogin):
+        with TestClient(app):
+            pass
+
+
+@needs_app_role
+def test_the_api_login_cannot_switch_row_level_security_off() -> None:
+    async def work(conn):
+        disable = await _try(conn, "ALTER TABLE assessments DISABLE ROW LEVEL SECURITY")
+        policy = await _try(conn, "DROP POLICY own_rows_read ON assessments")
+        await conn.execute(INSERT_SCORED)  # a row the user could see, so off would matter
+        await conn.execute(text("SET LOCAL row_security = off"))
+        off = await _try(conn, "SELECT count(*) FROM assessments")
+        return disable, policy, off
+
+    disable, policy, off = run(_in_rolled_back_transaction(work))
+    assert "must be owner" in disable and "must be owner" in policy
+    assert "row-level security" in off, off

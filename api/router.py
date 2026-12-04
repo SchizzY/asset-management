@@ -14,7 +14,8 @@ import recommendation
 import scoring
 import stats
 import summary
-from db import deadline, get_session
+from auth import current_user
+from db import deadline, get_session, get_unscoped_session
 from models import Assessment, AssessmentSummary
 from schemas import (
     INPUT_VERSION,
@@ -44,6 +45,7 @@ async def create_assessment(
     payload: AssessmentRequest,
     background: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
+    user_id: str = Depends(current_user),  # the same value get_session used, not re-checked
     x_visit_id: str | None = Header(None),
 ) -> AssessmentCreated:
     # Our clock, never the client's: age is taken on this date, and created_at
@@ -70,6 +72,7 @@ async def create_assessment(
         scoring=record,
         recommendation_version=portfolio.version,
         recommendation=portfolio.to_record(),
+        user_id=user_id,
     )
     session.add(row)
     async with deadline():
@@ -251,7 +254,7 @@ def require_stats_token(x_stats_token: str = Header("")) -> None:
 @router.get("/stats", dependencies=[Depends(require_stats_token)])
 async def get_stats(
     days: int | None = Query(None, ge=1, le=3650),
-    session: AsyncSession = Depends(get_session),
+    session: AsyncSession = Depends(get_unscoped_session),
 ) -> StatsOut:
     """Counts over the last `days` days, or all time when it's left out."""
     now = datetime.now(UTC)

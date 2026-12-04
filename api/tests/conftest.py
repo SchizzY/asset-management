@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import uuid  # noqa: E402
 
 import events  # noqa: E402
+from auth import current_user  # noqa: E402
 from db import get_session  # noqa: E402
 from main import app  # noqa: E402
 
@@ -61,6 +62,21 @@ def fake_session():
     app.dependency_overrides[get_session] = override
     yield session
     app.dependency_overrides.pop(get_session, None)
+
+
+# The signed-in user in unit tests; test_auth.py checks real tokens.
+TEST_USER = "unitTestUser0000000000000000000a"
+
+
+@pytest.fixture(autouse=True)
+def signed_in(request):
+    """Every unit test runs as TEST_USER, unless the module tests the token itself."""
+    if request.module.__name__.endswith("test_auth"):
+        yield
+        return
+    app.dependency_overrides[current_user] = lambda: TEST_USER
+    yield
+    app.dependency_overrides.pop(current_user, None)
 
 
 @pytest.fixture(autouse=True)

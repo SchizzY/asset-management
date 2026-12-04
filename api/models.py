@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, func, text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -20,6 +20,7 @@ class Base(DeclarativeBase):
 
 class Assessment(Base):
     __tablename__ = "assessments"
+    __table_args__ = (Index("ix_assessments_user_id", "user_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(
@@ -39,6 +40,10 @@ class Assessment(Base):
     # without market data: prices are fetched when the result is read.
     recommendation_version: Mapped[str | None] = mapped_column(Text)
     recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Better Auth's user id (migration 0006), part of the immutable record. Row-level
+    # security shows the API only the signed-in user's rows. Null only on rows from
+    # before accounts, which no one can open in the app.
+    user_id: Mapped[str | None] = mapped_column(Text)
 
 
 class AssessmentSummary(Base):

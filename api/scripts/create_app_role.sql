@@ -7,6 +7,11 @@
 --   psql -d asset-management -v app_password="$APP_PASSWORD" -f scripts/create_app_role.sql
 --
 -- Then point DATABASE_URL at asset_management_app and MIGRATIONS_DATABASE_URL at asset-management.
+--
+-- Row-level security (migration 0006) also limits asset_management_app to the signed-in
+-- user's assessments, per transaction. It doesn't apply to the owner, a superuser
+-- or a BYPASSRLS role, so the API refuses to start as any of those.
+-- No rights on the `auth` schema (Better Auth's, scripts/create_auth_role.sql).
 
 CREATE ROLE asset_management_app LOGIN PASSWORD :'app_password';
 GRANT CONNECT ON DATABASE asset-management TO asset_management_app;

@@ -12,13 +12,26 @@ export async function currentUserId(headers: Headers): Promise<string | null> {
   return session?.user.id ?? null;
 }
 
-/** A fresh 15-minute token for the API, or null when not signed in. */
-export async function apiToken(headers: Headers): Promise<string | null> {
+/** Who an API call is for: the signed-in user and a fresh 15-minute token. */
+export type ApiCaller = { userId: string; token: string };
+
+/** The caller for an API request, or null when not signed in. One session lookup:
+ * the user id is read back from the token Better Auth has just signed for us. */
+export async function apiCaller(headers: Headers): Promise<ApiCaller | null> {
+  let token: string;
   try {
-    const { token } = await auth.api.getToken({ headers });
-    return token;
+    ({ token } = await auth.api.getToken({ headers }));
   } catch (e) {
     if (e instanceof APIError && e.statusCode === 401) return null;
     throw e;
   }
+  const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()) as { sub?: unknown };
+  if (typeof payload.sub !== "string" || !payload.sub) throw new Error("token without a subject");
+  return { userId: payload.sub, token };
 }
+
+/** Headers for a call to the API on behalf of `caller`. */
+export const apiHeaders = (apiKey: string, caller: ApiCaller) => ({
+  "X-API-Key": apiKey,
+  Authorization: `Bearer ${caller.token}`,
+});

@@ -3,7 +3,11 @@
 // The browser posts here (same origin). This handler adds the secret X-API-Key
 // and forwards to FastAPI server-to-server, so the key never reaches the client
 // and the API refuses anything that didn't come through this server.
+//
+// Submitting needs a signed-in user (401 otherwise). The call carries a 15-minute
+// token saying who it's for, and the API stores the row as theirs.
 
+import { apiCaller, apiHeaders, type ApiCaller } from "@/lib/auth";
 import { LIMITS, checkRequest, withRateLimitHeaders } from "@/lib/rate-limit";
 import { isJson, isSameOrigin, isUuid, jsonError as error, readCapped } from "@/lib/server/request";
 
@@ -20,13 +24,27 @@ export async function POST(request: Request) {
 
   if (!isSameOrigin(request)) return error(403, "Origin not allowed.");
 
-  // Counted before the body is read; every response from here on carries RateLimit-*.
-  const limited = checkRequest(LIMITS.submit, request);
+  let caller: ApiCaller | null;
+  try {
+    caller = await apiCaller(request.headers);
+  } catch (e) {
+    console.error("Sign-in check failed:", e);
+    return error(502, "The service is unavailable. Please try again.");
+  }
+  if (!caller) return error(401, "Sign in to submit your answers.");
+
+  // Counted per user, before the body is read; every response from here on carries RateLimit-*.
+  const limited = checkRequest(LIMITS.submit, request, caller.userId);
   if (limited instanceof Response) return limited;
-  return withRateLimitHeaders(await forward(request, apiUrl, apiKey), limited);
+  return withRateLimitHeaders(await forward(request, apiUrl, apiKey, caller), limited);
 }
 
-async function forward(request: Request, apiUrl: string, apiKey: string): Promise<Response> {
+async function forward(
+  request: Request,
+  apiUrl: string,
+  apiKey: string,
+  caller: ApiCaller,
+): Promise<Response> {
   if (!isJson(request)) return error(415, "Content-Type must be application/json.");
 
   const body = await readCapped(request, MAX_BODY_BYTES);
@@ -39,7 +57,7 @@ async function forward(request: Request, apiUrl: string, apiKey: string): Promis
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-API-Key": apiKey,
+        ...apiHeaders(apiKey, caller),
         // The questionnaire visit, for the /stats funnel; dropped unless it's a uuid.
         ...(isUuid(visitId) ? { "X-Visit-Id": visitId } : {}),
       },

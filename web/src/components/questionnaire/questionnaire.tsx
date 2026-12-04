@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/auth-client";
 import { track } from "@/lib/events/track";
 import { REVIEW, hasAnswers, useDraft } from "@/lib/questionnaire/draft";
 import {
@@ -17,6 +18,7 @@ import {
   type FieldName,
   type QuestionnaireValues,
 } from "@/lib/questionnaire/schema";
+import { signInHref } from "@/lib/safe-next";
 import { Progress } from "./progress";
 import { Review } from "./review";
 import { SECTIONS, StepIntro } from "./sections";
@@ -59,6 +61,11 @@ export function Questionnaire() {
   const [restored, setRestored] = useState(() => hasAnswers(savedValues));
   const [submitted, setSubmitted] = useState<Submission | null>(null);
   const router = useRouter();
+  // Anyone can fill in the questionnaire; submitting needs an account. The draft is
+  // kept on this device while they sign in, and the review step is where they return.
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const signedOut = !sessionPending && !session;
+  const toSignIn = () => router.push(signInHref("/questionnaire"));
   const topRef = useRef<HTMLDivElement>(null);
   const stepChangedAt = useRef(-Infinity);
   const inFlight = useRef(false);
@@ -115,6 +122,11 @@ export function Questionnaire() {
       toast.error("We couldn't reach the server. Check your connection and try again.");
       return;
     }
+    if (res.status === 401) {
+      toast.error("Please sign in again to submit. Your answers are saved.");
+      toSignIn();
+      return;
+    }
     if (res.status === 422) {
       toast.error("Some answers weren't accepted. Please check them and try again.");
       return;
@@ -158,8 +170,9 @@ export function Questionnaire() {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (performance.now() - stepChangedAt.current < STEP_CHANGE_GUARD_MS) return;
-    if (step === REVIEW) form.handleSubmit(sendOnce, showFirstInvalidStep)();
-    else next();
+    if (step !== REVIEW) next();
+    else if (signedOut) toSignIn();
+    else form.handleSubmit(sendOnce, showFirstInvalidStep)();
   };
 
   const errorCount =
@@ -200,6 +213,12 @@ export function Questionnaire() {
                 saved as a permanent record and can&apos;t be changed. You can always
                 start a new assessment.
               </p>
+              {signedOut && (
+                <p className="mt-3 max-w-xl text-muted-foreground">
+                  You&apos;ll need an account to see your result, so only you can open it. Your
+                  answers stay saved on this device while you sign in.
+                </p>
+              )}
             </div>
           )}
 
@@ -225,7 +244,13 @@ export function Questionnaire() {
                 )}
                 <Button type="submit" className="h-11 px-6" disabled={form.formState.isSubmitting}>
                   {step === REVIEW ? (
-                    form.formState.isSubmitting ? "Submitting…" : "Submit answers"
+                    form.formState.isSubmitting ? (
+                      "Submitting…"
+                    ) : signedOut ? (
+                      "Sign in to see your result"
+                    ) : (
+                      "Submit answers"
+                    )
                   ) : (
                     <>
                       {step === REVIEW - 1 ? "Review answers" : "Continue"} <ArrowRightIcon />
