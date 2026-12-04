@@ -54,6 +54,10 @@ createServer((req, res) => {
     // Erasing a customer: the web server must send their token.
     return send(res, req.headers.authorization?.startsWith("Bearer ey") ? 204 : 401);
   }
+  if (req.method === "GET" && url.pathname === "/assessments") {
+    // The account page's list: a new customer has none (the full-stack run fills one).
+    return send(res, req.headers.authorization?.startsWith("Bearer ey") ? 200 : 401, []);
+  }
   if (req.method === "GET" && url.pathname === "/stats") {
     if (req.headers["x-stats-token"] !== STATS_TOKEN) return send(res, 403, { detail: "token" });
     const days = url.searchParams.get("days");

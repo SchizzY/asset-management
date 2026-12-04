@@ -204,6 +204,18 @@ def test_get_unknown_or_malformed_id_is_404(client, bad_id) -> None:
     assert res.json() == {"detail": "Assessment not found."}
 
 
+def test_listing_needs_the_api_key_and_a_signed_in_user(anon, client) -> None:
+    from auth import current_user
+    from db import get_session
+    from main import app
+
+    assert anon.get("/assessments").status_code == 401  # no API key
+    # The real session dependency: it needs the token, and refuses before any database work.
+    app.dependency_overrides.pop(get_session)
+    app.dependency_overrides.pop(current_user)
+    assert client.get("/assessments").status_code == 401  # no token
+
+
 def test_get_needs_the_api_key(anon, client, payload) -> None:
     created = client.post("/assessments", json=payload).json()
     assert anon.get(f"/assessments/{created['id']}").status_code == 401

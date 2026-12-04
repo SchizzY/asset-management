@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { DeleteAccount } from "@/components/auth/delete-account";
 import { PageShell } from "@/components/results/page-shell";
+import { StartAgain } from "@/components/results/start-again";
 import { auth } from "@/lib/auth";
+import { ResultUnavailable, listAssessments } from "@/lib/results/api";
+import { PROFILE_LABEL, day } from "@/lib/results/copy";
 import { signInHref } from "@/lib/safe-next";
 
 export const metadata: Metadata = { title: "Your account · Asset Management" };
@@ -26,6 +30,12 @@ async function Account() {
     <div className="max-w-2xl py-12 sm:py-16">
       <p className="mb-3 text-xs tracking-[0.2em] text-muted-foreground uppercase">Your account</p>
       <h1 className="text-4xl sm:text-5xl">{session.user.email}</h1>
+      <section aria-labelledby="my-assessments" className="mt-12 border-t border-foreground pt-8">
+        <h2 id="my-assessments" className="text-2xl">My assessments</h2>
+        <Suspense fallback={<p className="mt-3 text-sm text-muted-foreground">Loading your results…</p>}>
+          <MyAssessments />
+        </Suspense>
+      </section>
       <section aria-labelledby="delete" className="mt-12 border-t border-foreground pt-8">
         <h2 id="delete" className="text-2xl">Delete my account</h2>
         <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground">
@@ -44,4 +54,47 @@ async function Account() {
       </section>
     </div>
   );
+}
+
+async function MyAssessments() {
+  let list;
+  try {
+    list = await listAssessments();
+  } catch (e) {
+    if (!(e instanceof ResultUnavailable)) throw e;
+    return <Note>We couldn&apos;t load your results just now. Please try again in a moment.</Note>;
+  }
+  if (list.kind === "signed_out") redirect(signInHref("/account"));
+  if (list.kind === "rate_limited") {
+    return <Note>Results were opened too many times in a short while. Please wait a minute.</Note>;
+  }
+  if (list.items.length === 0) {
+    return (
+      <>
+        <Note>You haven&apos;t completed a questionnaire yet.</Note>
+        <div className="mt-6">
+          <StartAgain label="Start the questionnaire" />
+        </div>
+      </>
+    );
+  }
+  return (
+    <ul className="mt-4 divide-y divide-border border-y border-border">
+      {list.items.map((a) => (
+        <li key={a.id}>
+          <Link
+            href={`/assessments/${a.id}`}
+            className="flex items-baseline justify-between gap-4 py-3 text-sm hover:bg-muted/50 focus-visible:bg-muted/50"
+          >
+            <span className="text-muted-foreground tabular-nums">{day(a.createdAt)}</span>{" "}
+            <span>{PROFILE_LABEL[a.profile] ?? a.profile}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Note({ children }: { children: React.ReactNode }) {
+  return <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{children}</p>;
 }

@@ -77,8 +77,9 @@ pnpm dev
 ```
 
 Open http://localhost:3000, answer the questionnaire, create an account when you
-submit, and you land on your result. Only you can open it. "Delete my account" is
-on the account page (click your email in the header).
+submit, and you land on your result. Only you can open it. The account page (click
+your email in the header) lists your past results under "My assessments" and has
+"Delete my account".
 
 **Settings for accounts** (required; never commit real values):
 
@@ -110,7 +111,7 @@ Optional rate-limit settings for the web server (in `web/.env.local`; defaults s
 |---|---|---|
 | `RATE_LIMIT_SUBMIT_PER_MINUTE` | 10 | Submissions per client per minute |
 | `RATE_LIMIT_SUBMIT_PER_DAY` | 50 | Submissions per client per 24 hours |
-| `RATE_LIMIT_RESULTS_PER_MINUTE` | 60 | Result pages opened per client per minute |
+| `RATE_LIMIT_RESULTS_PER_MINUTE` | 60 | Result pages (and the account page's list of them) opened per client per minute |
 | `RATE_LIMIT_EVENTS_PER_MINUTE` | 120 | `POST /api/events` per client per minute |
 | `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that puts the caller's address last in `X-Forwarded-For` (by setting or appending it). Then each IP gets its own allowance. Unset, everyone shares one. |
 | `RATE_LIMIT_SHARED_MULTIPLIER` | 10 | When everyone shares one allowance: the per-minute limits are multiplied by this, and there is no daily cap |

@@ -1078,3 +1078,107 @@ def test_rotating_the_master_key_rewraps_keys_and_nothing_else() -> None:
     assert (n, again, unchanged) == (1, 0, True)
     assert key.key_version == 2
     assert new.unwrap(USER_A, bytes(key.wrapped_key), 2) == data_key
+
+
+# --- GET /assessments: the account page's list ---------------------------------------
+
+INSERT_AT = text(
+    "INSERT INTO assessments (id, created_at, input_version, inputs, profile, scoring_version, "
+    "scoring, recommendation_version, recommendation, user_id" + LOCKED_COLUMNS + ") "
+    "VALUES (gen_random_uuid(), :at, 1, '{}', 'balanced', 'scoring_v1', "
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED
+    + ", current_setting('app.user_id', true)" + LOCKED_VALUES + ") RETURNING id"
+)
+
+
+async def _rows_for(conn, user: str, count: int, start: str = "2030-01-01") -> list[str]:
+    """`count` of `user`'s rows, one a day from `start` (in a transaction now() is fixed,
+    so the order has to come from here), plus their data key. Ids oldest first."""
+    from datetime import datetime, timedelta
+
+    await as_user(conn, user)
+    await conn.execute(text(INSERT_KEY), {"u": user})  # never opened; only needs to exist
+    day0 = datetime.fromisoformat(start).replace(tzinfo=UTC)
+    return [str((await conn.execute(INSERT_AT, {"at": day0 + timedelta(days=i)})).scalar_one())
+            for i in range(count)]
+
+
+async def _call_as(conn, user: str, method: str, path: str, **kw) -> httpx.Response:
+    """One request through the real app, as `user`, on a fresh session (as get_session)."""
+    from auth import current_user
+
+    session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint",
+                           expire_on_commit=False)
+    scope_to_user(session, user)
+
+    async def real_session():
+        yield session
+
+    app.dependency_overrides[get_session] = real_session
+    app.dependency_overrides[current_user] = lambda: user
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://localhost",
+                                     headers={"X-API-Key": API_KEY}) as client:
+            return await client.request(method, path, **kw)
+    finally:
+        await session.close()
+
+
+@needs_app_role
+def test_the_list_shows_only_the_callers_own_rows_newest_first() -> None:
+    async def work(conn):
+        mine = await _rows_for(conn, USER_A, 3)
+        theirs = await _rows_for(conn, USER_B, 2, start="2031-01-01")  # newer than all of A's
+        a = await _call_as(conn, USER_A, "GET", "/assessments")
+        b = await _call_as(conn, USER_B, "GET", "/assessments")
+        return mine, theirs, a, b
+
+    mine, theirs, a, b = run(_in_rolled_back_transaction(work))
+    assert a.status_code == 200 and b.status_code == 200
+    assert [r["id"] for r in a.json()] == mine[::-1]
+    assert [r["id"] for r in b.json()] == theirs[::-1]
+    # Only these fields: no answers, no locked part, no owner.
+    assert a.json()[0] == {
+        "id": mine[-1], "createdAt": "2030-01-03T00:00:00Z", "profile": "balanced",
+        "scoringVersion": "scoring_v1", "recommendationVersion": "recommendation_v1",
+    }
+
+
+@needs_app_role
+def test_a_user_with_no_rows_sees_an_empty_list_not_someone_elses() -> None:
+    async def work(conn):
+        await _rows_for(conn, USER_A, 2)
+        return await _call_as(conn, USER_B, "GET", "/assessments")
+
+    res = run(_in_rolled_back_transaction(work))
+    assert (res.status_code, res.json()) == (200, [])
+
+
+def test_the_list_is_capped_at_the_newest_50() -> None:
+    from router import LIST_LIMIT
+
+    async def work(conn):
+        ids = await _rows_for(conn, USER_A, LIST_LIMIT + 5)
+        return ids, await _call_as(conn, USER_A, "GET", "/assessments")
+
+    ids, res = run(_in_rolled_back_transaction(work))
+    assert LIST_LIMIT == 50
+    assert [r["id"] for r in res.json()] == ids[::-1][:LIST_LIMIT]
+
+
+def test_an_erased_user_lists_nothing(payload) -> None:
+    """Their results are a 404 after erasure, so the list doesn't offer them either."""
+
+    async def work(conn):
+        created = (await _call_as(conn, USER_A, "POST", "/assessments", json=payload)).json()
+        before = (await _call_as(conn, USER_A, "GET", "/assessments")).json()
+        erased = await _call_as(conn, USER_A, "DELETE", "/me/data-key")
+        after = await _call_as(conn, USER_A, "GET", "/assessments")
+        return created, before, erased.status_code, after
+
+    created, before, erased, after = run(_in_rolled_back_transaction(work))
+    assert [r["id"] for r in before] == [created["id"]]
+    assert before[0]["profile"] == created["profile"]
+    assert erased == 204
+    assert (after.status_code, after.json()) == (200, [])

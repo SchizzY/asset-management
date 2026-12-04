@@ -126,6 +126,19 @@ test("deleting the account needs the password, then signs out for good", async (
   await context.close();
 });
 
+test("with no results yet, the account page offers the questionnaire", async ({ browser }) => {
+  test.skip(FULL_STACK, "the mock API's empty list; the full-stack run lists a real one");
+  const context = await browser.newContext({ storageState: SIGNED_OUT });
+  const page = await context.newPage();
+  await signUp(page);
+  await page.goto("/account");
+  const mine = page.getByRole("region", { name: "My assessments" });
+  await expect(mine.getByText("You haven't completed a questionnaire yet.")).toBeVisible();
+  await mine.getByRole("link", { name: "Start the questionnaire" }).click();
+  await expect(page).toHaveURL(/\/questionnaire$/);
+  await context.close();
+});
+
 test("the account page needs sign-in", async ({ browser }) => {
   const context = await browser.newContext({ storageState: SIGNED_OUT });
   const page = await context.newPage();
@@ -165,6 +178,40 @@ test.describe("full stack", () => {
     await signIn(page, email, PASSWORD);
     await expect(page).toHaveURL(url);
     await expect(page.locator("h1#profile")).toHaveText("Moderately conservative", { timeout: 45_000 });
+  });
+
+  test("My assessments lists the customer's result and opens it; nobody else sees it", async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    await signUp(page, "/questionnaire");
+    await fillQuestionnaire(page);
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect(page).toHaveURL(RESULT, { timeout: 30_000 });
+    await expect(page.locator("h1#profile")).toBeVisible({ timeout: 45_000 });
+    const url = page.url();
+    const id = url.split("/").at(-1)!;
+
+    await page.goto("/account");
+    const mine = page.getByRole("region", { name: "My assessments" });
+    const links = mine.getByRole("link");
+    await expect(links).toHaveCount(1);
+    await expect(links).toHaveAttribute("href", `/assessments/${id}`);
+    const today = new Date().toLocaleDateString("en-GB", {
+      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+    });
+    await expect(links).toHaveText(`${today} Moderately conservative`);
+    await links.click();
+    await expect(page).toHaveURL(url);
+    await expect(page.locator("h1#profile")).toHaveText("Moderately conservative", { timeout: 45_000 });
+
+    // A second customer's account page lists nothing of the first one's.
+    const other = await browser.newContext({ storageState: SIGNED_OUT });
+    const otherPage = await other.newPage();
+    await signUp(otherPage);
+    await otherPage.goto("/account");
+    const theirs = otherPage.getByRole("region", { name: "My assessments" });
+    await expect(theirs.getByText("You haven't completed a questionnaire yet.")).toBeVisible();
+    await expect(otherPage.locator(`a[href="/assessments/${id}"]`)).toHaveCount(0);
+    await other.close();
   });
 
   test("after deleting the account its result can't be opened by anyone", async ({ page }) => {

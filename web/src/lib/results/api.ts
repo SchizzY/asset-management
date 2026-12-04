@@ -8,7 +8,7 @@ import { headers } from "next/headers";
 import { connection } from "next/server";
 import { apiCaller, apiHeaders } from "@/lib/auth";
 import { LIMITS, check, clientKey } from "@/lib/rate-limit";
-import type { AssessmentResult, Summary } from "./types";
+import type { AssessmentListItem, AssessmentResult, Summary } from "./types";
 
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,10 +22,14 @@ export type Lookup =
 /** Thrown when the API can't give an answer; the route's error boundary offers a retry. */
 export class ResultUnavailable extends Error {}
 
-export async function getAssessment(id: string): Promise<Lookup> {
-  if (typeof window !== "undefined") throw new Error("getAssessment is server-only");
-  // Anything that isn't an id never reaches the API.
-  if (!UUID.test(id)) return { kind: "not_found" };
+type Call =
+  | { kind: "signed_out" }
+  | { kind: "rate_limited" }
+  | { kind: "response"; res: Response };
+
+/** GET `path` on the API for the signed-in user, counted against LIMITS.results.
+ * Throws ResultUnavailable when the API can't be asked. */
+async function callApi(path: string): Promise<Call> {
   // One count per page view. This runs while the page streams, after its 200 has
   // been sent, so the page shows a message instead of answering 429. The AI summary
   // is part of the same view and isn't counted separately.
@@ -51,23 +55,51 @@ export async function getAssessment(id: string): Promise<Lookup> {
     throw new ResultUnavailable("not configured");
   }
 
-  let res: Response;
   try {
-    res = await fetch(`${apiUrl}/assessments/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${apiUrl}${path}`, {
       headers: apiHeaders(apiKey, caller),
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+    return { kind: "response", res };
   } catch (e) {
     console.error("Assessment API unreachable:", e);
     throw new ResultUnavailable("unreachable");
   }
+}
+
+export async function getAssessment(id: string): Promise<Lookup> {
+  if (typeof window !== "undefined") throw new Error("getAssessment is server-only");
+  // Anything that isn't an id never reaches the API.
+  if (!UUID.test(id)) return { kind: "not_found" };
+  const call = await callApi(`/assessments/${encodeURIComponent(id)}`);
+  if (call.kind !== "response") return call;
+  const { res } = call;
   if (res.status === 404) return { kind: "not_found" };
   if (!res.ok) {
     console.error(`Assessment API returned ${res.status}`);
     throw new ResultUnavailable(`status ${res.status}`);
   }
   return { kind: "found", result: (await res.json()) as AssessmentResult };
+}
+
+export type MyAssessments =
+  | { kind: "found"; items: AssessmentListItem[] }
+  | { kind: "signed_out" }
+  | { kind: "rate_limited" };
+
+/** The signed-in user's own results, newest first (at most 50; the API decides).
+ * Counted like opening a result. Throws ResultUnavailable when the API can't answer. */
+export async function listAssessments(): Promise<MyAssessments> {
+  if (typeof window !== "undefined") throw new Error("listAssessments is server-only");
+  const call = await callApi("/assessments");
+  if (call.kind !== "response") return call;
+  const { res } = call;
+  if (!res.ok) {
+    console.error(`Assessment API returned ${res.status}`);
+    throw new ResultUnavailable(`status ${res.status}`);
+  }
+  return { kind: "found", items: (await res.json()) as AssessmentListItem[] };
 }
 
 // Writing a summary calls an AI model (up to ~25 s on the API side) the first time.

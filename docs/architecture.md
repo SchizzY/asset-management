@@ -28,6 +28,7 @@ flowchart TD
         BA["Better Auth (in-process)<br/>sessions, EdDSA tokens, /api/auth/jwks"]
         NX --- BA
         RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, plus an optional<br/>AI summary streamed in last"]
+        AP["Account page /account<br/>My assessments (server-rendered),<br/>Delete my account"]
     end
 
     NX -->|"POST /assessments<br/>X-API-Key + Bearer token"| G
@@ -40,6 +41,7 @@ flowchart TD
         RE["recommendation_v1<br/>profile → sleeve weights,<br/>one ETF per sleeve, exclusions"]
         REC["Write ONE immutable row, owned by the user<br/>personal parts locked with the user's key<br/>6 s deadline"]
         GET["GET /assessments/:id<br/>stored row + fund figures"]
+        LIST["GET /assessments<br/>own results, newest 50:<br/>id, date, profile, versions"]
         MD["Market data<br/>1y/3y return, volatility, drawdown<br/>4 s timeout, 15 min cache"]
         G --> T --> V --> S --> RE --> REC
         GET --> MD
@@ -56,6 +58,8 @@ flowchart TD
     T -.->|"public keys, cached"| BA
     RP -->|"GET + X-API-Key + Bearer token"| GET
     GET --> DB
+    AP -->|"GET + X-API-Key + Bearer token"| LIST
+    LIST --> DB
 ```
 
 Prices are fetched when a result is read, not when it is submitted: a live
@@ -272,7 +276,9 @@ The Next server is the only door the browser uses, so the limits live there
   already started streaming with a `200` when the data is fetched, so it can't
   answer `429`. It shows a "Please wait a minute" message with a Try again button
   instead. The check sits in `getAssessment`, so it counts one per page view,
-  whether the visit is a full load or an in-app navigation.
+  whether the visit is a full load or an in-app navigation. The account page's
+  "My assessments" list (`listAssessments`) counts against the same limit, one
+  per view, and says "Please wait a minute" in place of the list.
 - **Events** (`POST /api/events`): a ready-made limit of 120 a minute.
 
 All four numbers can be changed with environment variables (see the README).
@@ -380,6 +386,15 @@ reset (it would need an email service), and the sign-in page says so.
   their AI summaries; an insert for anyone else is refused. Another user's id is a
   404, the same as an id that doesn't exist. Rows from before accounts have no
   owner and can't be opened in the app.
+- **My assessments** (`/account`): `GET /assessments` lists the caller's own results,
+  newest first, at most 50: id, date, profile and the scoring and recommendation
+  versions. Row-level security does the filtering, as for a single result; the
+  query reads only those readable columns, never the locked part. Rows a single
+  GET would answer 404 for are left out: rows with no stored result, and, once a
+  customer is erased, their locked rows (an erased user gets an empty list, not a
+  410: only submitting is refused). The Next server calls it with the same token
+  and counts it against the results rate limit; if it fails, the account page says
+  so and still offers "Delete my account".
 - The AI summary's facts never include the user, and a test pins their keys.
 
 ## 12. Deleting an account (crypto-shredding)
