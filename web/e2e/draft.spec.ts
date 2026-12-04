@@ -47,11 +47,13 @@ test("everything still works when the browser blocks storage writes", async ({ p
   await expect(page.getByRole("heading", { name: "Check your answers" })).toBeVisible();
   await page.waitForTimeout(600);
   await page.getByRole("button", { name: "Submit answers" }).click();
-  await expect(page.getByText(/your answers are in/)).toBeVisible();
-  await expect(page.getByText("Answers submitted")).toBeVisible();
+  await expect(page).toHaveURL(/\/assessments\/00000000-0000-4000-8000-000000000000$/);
   expect(posts).toHaveLength(1);
 
-  await page.getByRole("button", { name: "Start a new questionnaire" }).click();
+  // The draft couldn't be deleted, so it comes back; Start over still clears the form.
+  await page.goto("/questionnaire");
+  await expect(page.getByText(/restored the answers/)).toBeVisible();
+  await page.getByRole("button", { name: "Start over" }).click();
   await expect(page.getByRole("heading", { name: "Risk capacity" })).toBeVisible();
   await expect(page.getByLabel(/Year of birth/)).toHaveValue("");
   expect(errors).toEqual([]);
@@ -66,7 +68,7 @@ test("Continue straight after Back is not ignored", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Risk tolerance" })).toBeVisible();
 });
 
-test("after submitting, the progress steps are not clickable", async ({ page }) => {
+test("after submitting, the customer lands on their result page", async ({ page }) => {
   await mockApi(page);
   await page.goto("/questionnaire");
   await seedDraft(page, DRAFT);
@@ -74,7 +76,11 @@ test("after submitting, the progress steps are not clickable", async ({ page }) 
   await expect(page.getByRole("heading", { name: "Check your answers" })).toBeVisible();
   await page.waitForTimeout(600);
   await page.getByRole("button", { name: "Submit answers" }).click();
-  await expect(page.getByText(/your answers are in/)).toBeVisible();
-  const steps = page.getByRole("navigation", { name: "Progress" }).getByRole("button");
-  for (const b of await steps.all()) await expect(b).toBeDisabled();
+  await expect(page).toHaveURL(/\/assessments\/00000000-0000-4000-8000-000000000000$/);
+});
+
+test("an unknown result link shows a friendly not-found page", async ({ page }) => {
+  await page.goto("/assessments/not-a-real-id");
+  await expect(page.getByRole("heading", { name: /couldn't find that result/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Start a new questionnaire" })).toHaveAttribute("href", "/questionnaire");
 });

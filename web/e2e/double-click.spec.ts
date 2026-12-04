@@ -38,10 +38,12 @@ test("a deliberate click on Submit answers sends exactly one submission", async 
 
   await page.getByRole("button", { name: "Submit answers" }).click();
 
-  await expect(page.getByRole("heading", { name: /your answers are in/ })).toBeVisible();
+  // Submitting takes the customer to their result.
+  await expect(page).toHaveURL(/\/assessments\/00000000-0000-4000-8000-000000000000$/);
   expect(posts).toHaveLength(1);
 
-  await page.reload();
+  // The draft was cleared: a new questionnaire starts empty.
+  await page.goto("/questionnaire");
   await expect(page.getByLabel(/Year of birth/)).toHaveValue("");
   await expect(page.getByText(/restored the answers/)).toHaveCount(0);
 });
@@ -54,6 +56,6 @@ test("double-clicking Submit answers sends exactly one submission", async ({ pag
 
   await page.getByRole("button", { name: "Submit answers" }).dblclick();
 
-  await expect(page.getByRole("heading", { name: /your answers are in/ })).toBeVisible();
+  await expect(page).toHaveURL(/\/assessments\/00000000-0000-4000-8000-000000000000$/);
   expect(posts).toHaveLength(1);
 });

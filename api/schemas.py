@@ -180,10 +180,11 @@ class Metrics(_Out):
     reason: str | None
     last_close: float | None
     last_close_date: str | None
-    return_1y_pct: float | None
-    return_3y_annualised_pct: float | None
-    volatility_1y_pct: float | None
-    max_drawdown_3y_pct: float | None
+    # Explicit aliases: to_camel would give "return1YPct".
+    return_1y_pct: float | None = Field(alias="return1yPct")
+    return_3y_annualised_pct: float | None = Field(alias="return3yAnnualisedPct")
+    volatility_1y_pct: float | None = Field(alias="volatility1yPct")
+    max_drawdown_3y_pct: float | None = Field(alias="maxDrawdown3yPct")
     notes: list[str]
 
 

@@ -2,6 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
@@ -45,6 +46,7 @@ export function Questionnaire() {
   const clearDraft = useDraft((s) => s.clear);
   const [restored, setRestored] = useState(() => hasAnswers(savedValues));
   const [submitted, setSubmitted] = useState<Submission | null>(null);
+  const router = useRouter();
   const topRef = useRef<HTMLDivElement>(null);
   const stepChangedAt = useRef(-Infinity);
   const inFlight = useRef(false);
@@ -104,9 +106,14 @@ export function Questionnaire() {
       toast.error("Something went wrong on our side. Your answers are saved — please try again.");
       return;
     }
+    let id: string | undefined;
+    try {
+      id = (await res.json()).id;
+    } catch {}
     setSubmitted(payload);
     clearDraft();
     toast.success("Answers submitted");
+    if (id) router.push(`/assessments/${id}`);
     scrollToTop();
   };
 
@@ -146,7 +153,7 @@ export function Questionnaire() {
       />
 
       {submitted ? (
-        <Submitted payload={submitted} onStartOver={startOver} />
+        <Submitted onStartOver={startOver} />
       ) : (
         <form noValidate onSubmit={onSubmit}>
           {restored && step < REVIEW && (
@@ -213,18 +220,12 @@ export function Questionnaire() {
   );
 }
 
-function Submitted({ payload, onStartOver }: { payload: Submission; onStartOver: () => void }) {
+function Submitted({ onStartOver }: { onStartOver: () => void }) {
   return (
-    <div className="py-16">
+    <div className="py-16" aria-live="polite">
       <p className="mb-3 text-xs tracking-[0.2em] text-muted-foreground uppercase">Submitted</p>
       <h1 className="text-4xl sm:text-5xl">Thank you — your answers are in.</h1>
-      <p className="mt-4 max-w-xl text-muted-foreground">
-        Your answers have been saved. Your assessment and recommendation will appear
-        here once those steps are connected.
-      </p>
-      <pre className="mt-8 overflow-x-auto border border-border bg-secondary p-5 font-mono text-xs leading-relaxed">
-        {JSON.stringify(payload, null, 2)}
-      </pre>
+      <p className="mt-4 max-w-xl text-muted-foreground">Taking you to your result…</p>
       <Button type="button" variant="outline" className="mt-8 h-11 px-6" onClick={onStartOver}>
         Start a new questionnaire
       </Button>

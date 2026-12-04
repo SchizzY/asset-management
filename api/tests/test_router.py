@@ -132,6 +132,12 @@ def test_get_returns_the_stored_result_with_prices(client, payload, fake_session
     assert set(md["byTicker"]) == held
     assert md["source"] == "snapshot" and md["snapshotAsOf"] == "2026-09-16"
     assert all(m["source"] == "snapshot" for m in md["byTicker"].values())
+    # The web app reads exactly these keys (web/src/lib/results/types.ts).
+    assert set(next(iter(md["byTicker"].values()))) == {
+        "source", "reason", "lastClose", "lastCloseDate", "return1yPct", "return3yAnnualisedPct",
+        "volatility1yPct", "maxDrawdown3yPct", "notes",
+    }
+    assert next(iter(md["byTicker"].values()))["return1yPct"] is not None
 
 
 def test_get_skips_cash_held_without_a_fund(client, payload) -> None:
