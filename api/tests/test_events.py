@@ -97,7 +97,7 @@ def test_submit_records_profile_and_binding_limit_only(client, payload, recorded
     res = client.post("/assessments", json=payload, headers={"X-Visit-Id": VISIT})
     assert res.status_code == 201
     [row] = _of(recorded_events, "submitted")
-    assert str(row.assessment_id) == res.json()["id"]
+    assert row.assessment_id is None  # never tied to a record, so never to a person
     assert str(row.visit_id) == VISIT
     assert row.data == {"profile": res.json()["profile"], "binding_limit": "loss_up_to_15"}
 
@@ -240,3 +240,24 @@ def test_browser_event_write_failure_still_204(client, monkeypatch) -> None:
     monkeypatch.setattr(events, "_insert", boom)
     res = client.post("/events", json={"type": "review_opened", "visitId": VISIT})
     assert res.status_code == 204
+
+
+def test_no_event_ever_carries_who_or_which_assessment(client, payload, recorded_events, monkeypatch) -> None:
+    """Accounts: the event log gets no user id, email, assessment id or typed text."""
+    from conftest import TEST_USER
+    import summary
+
+    async def fake_generate(_facts):
+        return None
+
+    monkeypatch.setattr(summary, "generate", fake_generate)
+    created = client.post(
+        "/assessments", json={**payload, "notes": "my typed note"}, headers={"X-Visit-Id": VISIT}
+    ).json()
+    client.get(f"/assessments/{created['id']}")
+    client.get(f"/assessments/{created['id']}/summary")
+    assert {r.type for r in recorded_events} >= {"submitted", "market_data", "summary_unavailable"}
+    for row in recorded_events:
+        assert row.assessment_id is None
+        text = repr((row.type, row.visit_id, row.data))
+        assert TEST_USER not in text and created["id"] not in text and "typed note" not in text

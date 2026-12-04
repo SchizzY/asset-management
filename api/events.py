@@ -4,6 +4,11 @@ Each event is a type from TYPES plus a few codes (a profile, a limit code, a par
 letter, an HTTP status, ...). Answers, notes and anything personal are never
 recorded. The table is insert-only (migration 0005).
 
+Never recorded either: who it was (user id, email) or which assessment it was
+about. With accounts, an assessment id would tie an event back to a customer, and
+after their account is deleted, to their still-readable portfolio. The
+assessment_id column stays (the table is insert-only) but is no longer written.
+
 Logging must never break or slow the app, so record():
 - runs after the response has been sent (routes hand it to FastAPI's background
   tasks), so the customer never waits for it and the 6 s request deadline is untouched;
@@ -54,7 +59,6 @@ async def _insert(row: Event) -> None:
 async def record(
     kind: str,
     *,
-    assessment_id: uuid.UUID | None = None,
     visit_id: uuid.UUID | None = None,
     **data: Code,
 ) -> None:
@@ -62,7 +66,7 @@ async def record(
     if kind not in TYPES or not all(isinstance(v, Code) for v in data.values()):
         log.warning("event not recorded: unknown type or non-code data (%s)", kind[:40])
         return
-    row = Event(type=kind, assessment_id=assessment_id, visit_id=visit_id, data=data)
+    row = Event(type=kind, visit_id=visit_id, data=data)
     try:
         async with asyncio.timeout(TIMEOUT_S):
             await _insert(row)

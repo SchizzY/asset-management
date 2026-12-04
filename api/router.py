@@ -83,7 +83,7 @@ async def create_assessment(
     )
     # After the response is sent, in its own short insert: never slows or fails the submit.
     background.add_task(
-        events.record, "submitted", assessment_id=row.id, visit_id=events.parse_visit_id(x_visit_id),
+        events.record, "submitted", visit_id=events.parse_visit_id(x_visit_id),
         profile=result.profile, binding_limit=(record["binding_limit"] or {}).get("code"),
     )
     return AssessmentCreated(
@@ -159,7 +159,7 @@ async def get_assessment(
 ) -> AssessmentResult:
     result = await _load(assessment_id, session)
     background.add_task(
-        events.record, "market_data", assessment_id=result.id, source=result.market_data.source
+        events.record, "market_data", source=result.market_data.source
     )
     return result
 
@@ -182,7 +182,7 @@ async def get_summary(
     result = await _load(assessment_id, session)
 
     def note(kind: str, **data: str) -> None:
-        background.add_task(events.record, kind, assessment_id=result.id, **data)
+        background.add_task(events.record, kind, **data)
 
     async with deadline():
         stored = await session.get(AssessmentSummary, result.id)

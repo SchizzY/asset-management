@@ -456,7 +456,7 @@ def test_record_writes_one_row(monkeypatch) -> None:
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from conftest import REAL_INSERT
 
-    visit, assessment = uuid.uuid4(), uuid.uuid4()
+    visit = uuid.uuid4()
 
     async def work(conn):
         monkeypatch.setattr(events, "_insert", REAL_INSERT)
@@ -465,7 +465,7 @@ def test_record_writes_one_row(monkeypatch) -> None:
             async_sessionmaker(bind=conn, join_transaction_mode="create_savepoint"),
         )
         await events.record(
-            "submitted", assessment_id=assessment, visit_id=visit, profile="growth", binding_limit=None
+            "submitted", visit_id=visit, profile="growth", binding_limit=None
         )
         return (await conn.execute(
             text("SELECT type, assessment_id, data, created_at FROM events WHERE visit_id = :v"),
@@ -473,7 +473,7 @@ def test_record_writes_one_row(monkeypatch) -> None:
         )).mappings().all()
 
     [row] = run(_in_rolled_back_transaction(work, URL))
-    assert row["type"] == "submitted" and row["assessment_id"] == assessment
+    assert row["type"] == "submitted" and row["assessment_id"] is None
     assert row["data"] == {"profile": "growth", "binding_limit": None}
     assert row["created_at"] is not None
 
