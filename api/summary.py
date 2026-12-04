@@ -189,9 +189,37 @@ def check(text: str, given: dict[str, Any]) -> str | None:
     return None
 
 
+# What /stats shows for a rejected summary: the kind of problem, never the text.
+_REJECT_CATEGORIES = {
+    "empty": "empty",
+    "too long": "too_long",
+    "advice wording": "advice_wording",
+    "number not in the facts": "unknown_number",
+    "unknown ticker-like word": "unknown_ticker",
+}
+
+
+def reject_category(problem: str) -> str:
+    """check()'s answer reduced to a fixed code, e.g. "unknown_number"."""
+    return _REJECT_CATEGORIES.get(problem.split(":")[0], "other")
+
+
 # ---------- the model ----------
 
-_failed_at = 0.0
+_failed_at: float | None = None
+
+
+def status() -> str:
+    """For /health: not_configured | cooling_down | ready. Never calls the model."""
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        return "not_configured"
+    if _cooling_down():
+        return "cooling_down"
+    return "ready"
+
+
+def _cooling_down() -> bool:
+    return _failed_at is not None and time.monotonic() - _failed_at < COOLDOWN_S
 
 
 async def generate(given: dict[str, Any]) -> str | None:
@@ -200,7 +228,7 @@ async def generate(given: dict[str, Any]) -> str | None:
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return None
-    if time.monotonic() - _failed_at < COOLDOWN_S:
+    if _cooling_down():
         return None
     body = {
         "model": MODEL,

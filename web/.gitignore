@@ -44,3 +44,6 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# e2e sign-in state (a throwaway test user's cookies)
+/e2e/.auth/

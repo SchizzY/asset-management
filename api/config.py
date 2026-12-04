@@ -5,6 +5,8 @@ Locally these come from api/.env via `uvicorn --env-file .env` (see .env.example
 
 import os
 
+import crypto
+
 
 def _list(name: str, default: str) -> list[str]:
     return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
@@ -46,3 +48,33 @@ DB_POOL_TIMEOUT = float(os.environ.get("DB_POOL_TIMEOUT", 2))  # waiting for a f
 # and SQLAlchemy's connection check then waits for it, which never finishes if
 # the server has gone silent. See _abort_connection in db.py.
 DB_REQUEST_TIMEOUT = float(os.environ.get("DB_REQUEST_TIMEOUT", 6))
+
+# The /stats page (usage and failure counts). Off unless set: GET /stats is a 404.
+# The person viewing the page types this token; it is checked here, on the API.
+# Interim until accounts exist, when it becomes an admin role. Blank (as docker-compose
+# passes it by default) counts as unset.
+STATS_TOKEN = os.environ.get("STATS_TOKEN", "").strip()
+if STATS_TOKEN and len(STATS_TOKEN) < 32:
+    raise RuntimeError("STATS_TOKEN, when set, must be a random string of at least 32 characters.")
+
+# Signed-in users (see auth.py). The Next server sends a 15-minute token signed by
+# Better Auth; we check it against Better Auth's public keys. Required: without them
+# no request can say who it's for, so the API refuses to start.
+# - AUTH_JWKS_URL: where to fetch the keys, e.g. http://web:3000/api/auth/jwks
+#   (an internal address is fine).
+# - AUTH_ISSUER: must equal the web app's BETTER_AUTH_URL (its public origin).
+# - AUTH_AUDIENCE: fixed by the web app's token settings.
+AUTH_JWKS_URL = os.environ.get("AUTH_JWKS_URL", "").strip()
+AUTH_ISSUER = os.environ.get("AUTH_ISSUER", "").strip().rstrip("/")
+AUTH_AUDIENCE = os.environ.get("AUTH_AUDIENCE", "asset-management-api").strip()
+if not AUTH_JWKS_URL.startswith(("http://", "https://")) or not AUTH_ISSUER:
+    raise RuntimeError(
+        "AUTH_JWKS_URL (the web app's /api/auth/jwks) and AUTH_ISSUER (its BETTER_AUTH_URL) "
+        "must be set."
+    )
+
+# Crypto-shredding (see crypto.py): DATA_MASTER_KEY locks every customer's data key.
+# Required. If it's lost, every customer's answers become unreadable, so keep it
+# outside the database and its backups. Rotation: DATA_MASTER_KEY_VERSION plus the
+# old key as DATA_MASTER_KEY_V<n>, then scripts/rotate_master_key.py.
+DATA_KEYS = crypto.keyring_from_env()

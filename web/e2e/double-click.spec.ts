@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { CREATED, DRAFT, seedDraft } from "./fixtures";
 
 /** Opens the questionnaire on Part C with the draft restored; counts submissions. */

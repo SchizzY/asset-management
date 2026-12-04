@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -25,7 +26,12 @@ export const metadata: Metadata = {
   description: "Risk profiling and portfolio recommendation (demo exercise)",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+// Every page renders per request so Next can put the CSP nonce (src/proxy.ts) on its
+// scripts. A prerendered page has no request, so no nonce, and its scripts would be blocked.
+export const instant = false;
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  await connection();
   return (
     <html
       lang="en"

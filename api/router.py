@@ -1,25 +1,33 @@
+import hmac
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import config
+import events
 import market_data
 import recommendation
 import scoring
+import stats
 import summary
-from db import deadline, get_session
+import vault
+from auth import current_user
+from db import deadline, get_session, get_unscoped_session
 from models import Assessment, AssessmentSummary
 from schemas import (
     INPUT_VERSION,
     AssessmentCreated,
     AssessmentRequest,
     AssessmentResult,
+    EventIn,
     Holding,
     MarketDataOut,
     Portfolio,
+    StatsOut,
     SummaryOut,
 )
 
@@ -35,7 +43,11 @@ def hello() -> dict[str, str]:
 
 @router.post("/assessments", status_code=status.HTTP_201_CREATED)
 async def create_assessment(
-    payload: AssessmentRequest, session: AsyncSession = Depends(get_session)
+    payload: AssessmentRequest,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+    user_id: str = Depends(current_user),  # the same value get_session used, not re-checked
+    x_visit_id: str | None = Header(None),
 ) -> AssessmentCreated:
     # Our clock, never the client's: age is taken on this date, and created_at
     # is the same instant so the row shows which day it was scored on.
@@ -52,22 +64,37 @@ async def create_assessment(
         limits=[lim.code for lim in result.limits],
     )
     # One INSERT with answers, score and portfolio together; the row is never updated.
-    row = Assessment(
-        created_at=submitted_at,
-        input_version=INPUT_VERSION,
-        inputs=payload.model_dump(mode="json", by_alias=True),
-        profile=result.profile,
-        scoring_version=result.version,
-        scoring=record,
-        recommendation_version=portfolio.version,
-        recommendation=portfolio.to_record(),
-    )
-    session.add(row)
+    # The personal parts are locked with the user's own key (vault.py), so erasing
+    # the key later makes them unreadable without touching the row.
+    row_id = uuid.uuid4()
     async with deadline():
+        try:
+            key = await vault.data_key(session, user_id, create=True)
+        except vault.Erased:
+            raise HTTPException(status.HTTP_410_GONE, "This account has been deleted.") from None
+        row = Assessment(
+            id=row_id,
+            created_at=submitted_at,
+            input_version=INPUT_VERSION,
+            profile=result.profile,
+            scoring_version=result.version,
+            recommendation_version=portfolio.version,
+            user_id=user_id,
+            **vault.lock_columns(
+                row_id, user_id, key, payload.model_dump(mode="json", by_alias=True),
+                record, portfolio.to_record(),
+            ),
+        )
+        session.add(row)
         await session.commit()
     log.info(
         "stored assessment id=%s input_version=%d scoring=%s recommendation=%s currency=%s",
         row.id, row.input_version, result.version, portfolio.version, payload.base_currency,
+    )
+    # After the response is sent, in its own short insert: never slows or fails the submit.
+    background.add_task(
+        events.record, "submitted", visit_id=events.parse_visit_id(x_visit_id),
+        profile=result.profile, binding_limit=(record["binding_limit"] or {}).get("code"),
     )
     return AssessmentCreated(
         id=row.id,
@@ -120,6 +147,12 @@ async def _load(assessment_id: str, session: AsyncSession) -> AssessmentResult:
         raise NOT_FOUND
     scoring.get_version(row.scoring_version)  # refuses a record no known scorer wrote
     rec = row.recommendation
+    if row.personal is not None:
+        async with deadline():
+            key = await vault.data_key(session, row.user_id, create=False)
+        if key is None:  # erased: the answers can't be read by anyone any more
+            raise NOT_FOUND
+        rec = vault.open_row(row, key)["recommendation"]
     # Prices aren't stored: fetched now, live where possible, snapshot.json otherwise.
     # Never raises; bounded by market_data.MARKET_DATA_TIMEOUT.
     tickers = [ln["ticker"] for ln in rec["lines"] if ln["ticker"]]
@@ -138,9 +171,13 @@ async def _load(assessment_id: str, session: AsyncSession) -> AssessmentResult:
 
 @router.get("/assessments/{assessment_id}")
 async def get_assessment(
-    assessment_id: str, session: AsyncSession = Depends(get_session)
+    assessment_id: str, background: BackgroundTasks, session: AsyncSession = Depends(get_session)
 ) -> AssessmentResult:
-    return await _load(assessment_id, session)
+    result = await _load(assessment_id, session)
+    background.add_task(
+        events.record, "market_data", source=result.market_data.source
+    )
+    return result
 
 
 def _summary_out(row: AssessmentSummary) -> SummaryOut:
@@ -151,7 +188,7 @@ def _summary_out(row: AssessmentSummary) -> SummaryOut:
 
 @router.get("/assessments/{assessment_id}/summary")
 async def get_summary(
-    assessment_id: str, session: AsyncSession = Depends(get_session)
+    assessment_id: str, background: BackgroundTasks, session: AsyncSession = Depends(get_session)
 ) -> SummaryOut:
     """The "In plain words" AI summary: the stored one, or written now and stored.
 
@@ -159,18 +196,25 @@ async def get_summary(
     failed summary.check); nothing is stored then, so a later visit can try again.
     """
     result = await _load(assessment_id, session)
+
+    def note(kind: str, **data: str) -> None:
+        background.add_task(events.record, kind, **data)
+
     async with deadline():
         stored = await session.get(AssessmentSummary, result.id)
     if stored is not None:
+        note("summary_shown")
         return _summary_out(stored)
 
     given = summary.facts(result)
     text = await summary.generate(given)  # bounded by summary.TIMEOUT_S, never raises
     if text is None:
+        note("summary_unavailable")
         return SummaryOut()
     problem = summary.check(text, given)
     if problem:
         log.warning("summary rejected for id=%s: %s", result.id, problem)
+        note("summary_rejected", reason=summary.reject_category(problem))
         return SummaryOut()
 
     row = AssessmentSummary(
@@ -190,6 +234,61 @@ async def get_summary(
         await session.rollback()
         async with deadline():
             stored = await session.get(AssessmentSummary, result.id)
-        return _summary_out(stored) if stored else SummaryOut()
+        if stored is None:
+            return SummaryOut()
+        note("summary_shown")
+        return _summary_out(stored)
     log.info("stored summary id=%s model=%s prompt=%s", result.id, row.model, row.prompt_version)
+    note("summary_shown")
     return _summary_out(row)
+
+
+@router.delete("/me/data-key", status_code=status.HTTP_204_NO_CONTENT)
+async def erase_data_key(
+    session: AsyncSession = Depends(get_session), user_id: str = Depends(current_user)
+) -> Response:
+    """Erase the signed-in user (crypto-shredding): delete their data key, so every
+    personal part of their assessments is unreadable for good. The rows themselves
+    are never changed. Called by the web server just before it deletes the login.
+    Idempotent: 204 whether or not there was a key."""
+    async with deadline():
+        await vault.erase(session, user_id)
+        await session.commit()
+    log.info("data key erased")  # no ids: nothing in the logs ties a person to their rows
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
+async def post_event(event: EventIn) -> Response:
+    """A questionnaire step reported by the browser. Always 204 once valid: a write
+    that fails is logged and dropped, never reported back."""
+    data = {"part": event.part} if event.part else {}
+    await events.record(event.type, visit_id=event.visit_id, **data)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------- stats ----------
+
+
+def require_stats_token(x_stats_token: str = Header("")) -> None:
+    """Interim access to /stats until accounts exist (then: an admin role).
+
+    Off (404) unless STATS_TOKEN is set; a missing or wrong token is a 403. On top of
+    the X-API-Key every route needs.
+    """
+    if not config.STATS_TOKEN:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
+    if not hmac.compare_digest(x_stats_token.encode(), config.STATS_TOKEN.encode()):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong or missing stats token.")
+
+
+@router.get("/stats", dependencies=[Depends(require_stats_token)])
+async def get_stats(
+    days: int | None = Query(None, ge=1, le=3650),
+    session: AsyncSession = Depends(get_unscoped_session),
+) -> StatsOut:
+    """Counts over the last `days` days, or all time when it's left out."""
+    now = datetime.now(UTC)
+    async with deadline():
+        counts = await stats.compute(session, now - timedelta(days=days) if days else None)
+    return StatsOut.model_validate({**counts, "days": days, "generated_at": now})

@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/auth-client";
+import { track } from "@/lib/events/track";
 import { REVIEW, hasAnswers, useDraft } from "@/lib/questionnaire/draft";
 import {
   STEPS,
@@ -16,6 +18,7 @@ import {
   type FieldName,
   type QuestionnaireValues,
 } from "@/lib/questionnaire/schema";
+import { signInHref } from "@/lib/safe-next";
 import { Progress } from "./progress";
 import { Review } from "./review";
 import { SECTIONS, StepIntro } from "./sections";
@@ -24,12 +27,23 @@ const STEP_CHANGE_GUARD_MS = 500;
 
 type Submission = ReturnType<typeof toSubmission>;
 
+/** This visit's id for /stats; the first call of a visit counts it as started
+ * (a reload restores the draft and is the same visit). */
+function currentVisit(): string {
+  const { visitId, isNew } = useDraft.getState().startVisit();
+  if (isNew) track({ type: "questionnaire_started", visitId });
+  return visitId;
+}
+
 function useDraftAutosave(form: UseFormReturn<QuestionnaireValues>, enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     return form.subscribe({
       formState: { values: true },
-      callback: ({ values }) => useDraft.getState().setValues(values),
+      callback: ({ values }) => {
+        useDraft.getState().setValues(values);
+        if (hasAnswers(values)) currentVisit(); // after Start over, the next answer starts a visit
+      },
     });
   }, [form, enabled]);
 }
@@ -47,11 +61,17 @@ export function Questionnaire() {
   const [restored, setRestored] = useState(() => hasAnswers(savedValues));
   const [submitted, setSubmitted] = useState<Submission | null>(null);
   const router = useRouter();
+  // Anyone can fill in the questionnaire; submitting needs an account. The draft is
+  // kept on this device while they sign in, and the review step is where they return.
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const signedOut = !sessionPending && !session;
+  const toSignIn = () => router.push(signInHref("/questionnaire"));
   const topRef = useRef<HTMLDivElement>(null);
   const stepChangedAt = useRef(-Infinity);
   const inFlight = useRef(false);
 
   useDraftAutosave(form, !submitted);
+  useEffect(() => void currentVisit(), []);
 
   const scrollToTop = () =>
     requestAnimationFrame(() => topRef.current?.scrollIntoView({ behavior: "smooth" }));
@@ -73,8 +93,11 @@ export function Questionnaire() {
 
   const next = async () => {
     const fields = STEPS[step].fields;
-    if (await form.trigger(fields)) goTo(step + 1);
-    else focusFirstError(fields);
+    if (!(await form.trigger(fields))) return focusFirstError(fields);
+    const visitId = currentVisit();
+    track({ type: "step_completed", visitId, part: STEPS[step].id });
+    if (step + 1 === REVIEW) track({ type: "review_opened", visitId });
+    goTo(step + 1);
   };
 
   const startOver = () => {
@@ -87,19 +110,29 @@ export function Questionnaire() {
 
   const send = async (values: QuestionnaireValues) => {
     const payload = toSubmission(values);
+    const visitId = currentVisit();
     let res: Response;
     try {
       res = await fetch("/api/assessments", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Visit-Id": visitId },
         body: JSON.stringify(payload),
       });
     } catch {
       toast.error("We couldn't reach the server. Check your connection and try again.");
       return;
     }
+    if (res.status === 401) {
+      toast.error("Please sign in again to submit. Your answers are saved.");
+      toSignIn();
+      return;
+    }
     if (res.status === 422) {
       toast.error("Some answers weren't accepted. Please check them and try again.");
+      return;
+    }
+    if (res.status === 429) {
+      toast.error("Too many tries. Please wait a minute and try again.");
       return;
     }
     if (!res.ok) {
@@ -137,8 +170,9 @@ export function Questionnaire() {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (performance.now() - stepChangedAt.current < STEP_CHANGE_GUARD_MS) return;
-    if (step === REVIEW) form.handleSubmit(sendOnce, showFirstInvalidStep)();
-    else next();
+    if (step !== REVIEW) next();
+    else if (signedOut) toSignIn();
+    else form.handleSubmit(sendOnce, showFirstInvalidStep)();
   };
 
   const errorCount =
@@ -179,6 +213,12 @@ export function Questionnaire() {
                 saved as a permanent record and can&apos;t be changed. You can always
                 start a new assessment.
               </p>
+              {signedOut && (
+                <p className="mt-3 max-w-xl text-muted-foreground">
+                  You&apos;ll need an account to see your result, so only you can open it. Your
+                  answers stay saved on this device while you sign in.
+                </p>
+              )}
             </div>
           )}
 
@@ -204,7 +244,13 @@ export function Questionnaire() {
                 )}
                 <Button type="submit" className="h-11 px-6" disabled={form.formState.isSubmitting}>
                   {step === REVIEW ? (
-                    form.formState.isSubmitting ? "Submitting…" : "Submit answers"
+                    form.formState.isSubmitting ? (
+                      "Submitting…"
+                    ) : signedOut ? (
+                      "Sign in to see your result"
+                    ) : (
+                      "Submit answers"
+                    )
                   ) : (
                     <>
                       {step === REVIEW - 1 ? "Review answers" : "Continue"} <ArrowRightIcon />

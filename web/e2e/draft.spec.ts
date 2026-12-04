@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { DRAFT, STORAGE_KEY, mockApi, seedDraft } from "./fixtures";
 
 const stored = (page: import("@playwright/test").Page) =>

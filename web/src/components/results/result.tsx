@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getAssessment } from "@/lib/results/api";
+import { signInHref } from "@/lib/safe-next";
 import {
   ASSET_CLASS,
   PROFILES,
@@ -20,12 +21,15 @@ import {
 } from "@/lib/results/copy";
 import type { AssessmentResult, Holding, Metrics, Profile } from "@/lib/results/types";
 import { AiSummary, AiSummarySkeleton } from "./ai-summary";
+import { RateLimited } from "./rate-limited";
 import { StartAgain } from "./start-again";
 
 export async function Result({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const lookup = await getAssessment(id);
+  if (lookup.kind === "signed_out") redirect(signInHref(`/assessments/${id}`));
   if (lookup.kind === "not_found") notFound();
+  if (lookup.kind === "rate_limited") return <RateLimited />;
   const r = lookup.result;
 
   return (

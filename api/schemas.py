@@ -11,7 +11,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 # Bump when the payload shape changes; stored on every assessment.
@@ -215,3 +215,62 @@ class SummaryOut(_Out):
     model: str | None = None
     prompt_version: str | None = None
     created_at: datetime | None = None
+
+
+# ---------- events and stats ----------
+
+
+class EventIn(BaseModel):
+    """POST /events: a questionnaire step the browser reports (via the Next server).
+
+    Only these three types and a part letter; nothing else is accepted.
+    """
+
+    model_config = ConfigDict(extra="forbid", alias_generator=to_camel, populate_by_name=False)
+
+    type: Literal["questionnaire_started", "step_completed", "review_opened"]
+    visit_id: uuid.UUID
+    part: Literal["A", "B", "C"] | None = None
+
+    @model_validator(mode="after")
+    def _part_only_for_steps(self) -> "EventIn":
+        if (self.type == "step_completed") != (self.part is not None):
+            raise ValueError("part is required for step_completed and only for it")
+        return self
+
+
+class FunnelStep(_Out):
+    step: str  # started | part_a | part_b | part_c | review | submitted
+    visits: int
+    drop_off_pct: float | None  # share of the previous step's visits that didn't get here
+
+
+class Count(_Out):
+    value: str | None  # a code, e.g. a profile or an HTTP status; None if not recorded
+    count: int
+    pct: float | None
+
+
+class SummaryRates(_Out):
+    total: int
+    shown: int
+    rejected: int
+    unavailable: int
+    shown_pct: float | None
+    rejected_pct: float | None
+    unavailable_pct: float | None
+
+
+class StatsOut(_Out):
+    """Response to GET /stats: counts over the last `days` days, or all time."""
+
+    days: int | None
+    generated_at: datetime
+    submissions: int
+    funnel: list[FunnelStep]
+    profiles: list[Count]
+    binding_limits: list[Count]
+    summaries: SummaryRates
+    summary_rejections: list[Count]
+    market_data: list[Count]
+    submit_failures: list[Count]

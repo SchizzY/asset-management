@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AccountNav } from "@/components/auth/account-nav";
 
 /** `rule={false}` when the page draws its own rule under the header (e.g. a progress bar). */
 export function SiteHeader({ rule = true }: { rule?: boolean }) {
@@ -9,8 +10,11 @@ export function SiteHeader({ rule = true }: { rule?: boolean }) {
       <Link href="/" className="text-sm font-medium tracking-[0.25em] uppercase">
         Asset Management
       </Link>
-      <span className="text-xs tracking-wide text-muted-foreground uppercase">
-        Demonstration only
+      <span className="flex items-baseline gap-6">
+        <span className="hidden text-xs tracking-wide text-muted-foreground uppercase sm:inline">
+          Demonstration only
+        </span>
+        <AccountNav />
       </span>
     </header>
   );

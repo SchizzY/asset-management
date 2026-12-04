@@ -234,6 +234,15 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="yfinance")
 _cache: dict[str, tuple[float, TickerMetrics]] = {}
 _cache_lock = threading.Lock()
 _cooldown_until = 0.0
+# Outcome of the last attempt to reach Yahoo, for /health: "live" if it answered,
+# "snapshot" if it failed or was skipped (cooldown), "unknown" before any attempt.
+# Cache hits don't change it.
+_last_source: Literal["live", "snapshot", "unknown"] = "unknown"
+
+
+def last_source() -> Literal["live", "snapshot", "unknown"]:
+    """Where figures came from on the last attempt to reach Yahoo. Never calls it."""
+    return _last_source
 
 
 def _download(tickers: list[str]) -> pd.DataFrame:
@@ -271,14 +280,16 @@ def _live(ticker: str, closes: pd.DataFrame, fetched_at: str) -> TickerMetrics |
 
 async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
     """(closes, None) on success, (None, reason) on timeout/exception/cooldown."""
-    global _cooldown_until
+    global _cooldown_until, _last_source
     if time.monotonic() < _cooldown_until:
+        _last_source = "snapshot"
         return None, "provider_cooldown"
     loop = asyncio.get_running_loop()
     try:
         closes = await asyncio.wait_for(
             loop.run_in_executor(_EXECUTOR, _download, tickers), MARKET_DATA_TIMEOUT
         )
+        _last_source = "live"
         return closes, None
     except TimeoutError:
         reason = "timeout"
@@ -286,6 +297,7 @@ async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
         log.exception("yfinance download failed for %s", tickers)
         reason = "error"
     _cooldown_until = time.monotonic() + MARKET_DATA_COOLDOWN
+    _last_source = "snapshot"
     return None, reason
 
 
@@ -344,8 +356,9 @@ async def get_metrics(tickers: list[str]) -> MarketData:
 
 
 def reset() -> None:
-    """Clear the cache and the provider cooldown (tests)."""
-    global _cooldown_until
+    """Clear the cache, the provider cooldown and the last source (tests)."""
+    global _cooldown_until, _last_source
     with _cache_lock:
         _cache.clear()
     _cooldown_until = 0.0
+    _last_source = "unknown"
