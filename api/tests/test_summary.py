@@ -54,6 +54,35 @@ def test_facts_never_include_the_free_text_notes(client, payload):
     assert secret not in str(summary.facts(result))
 
 
+@pytest.mark.parametrize("exclusions", [["sharia_only"], ["no_crypto", "esg_preference"]])
+def test_facts_never_include_who_or_their_answers(client, payload, exclusions):
+    """Accounts and crypto-shredding: the model never gets the user, their amounts, their
+    age or year of birth, or their exclusion codes, and the API's result has no user field."""
+    from conftest import TEST_USER
+    from schemas import AssessmentCreated, AssessmentResult
+
+    answers = {**payload, "yearOfBirth": 1977, "initialAmount": 98765.43,
+               "monthlyContribution": 1234.56, "exclusions": exclusions}
+    res = client.post("/assessments", json=answers)
+    result = AssessmentResult.model_validate(client.get(f"/assessments/{res.json()['id']}").json())
+    given = summary.facts(result)
+    text = str(given)
+    for value in (TEST_USER, "1977", "98765", "98,765", "1234.56", "1,234", *exclusions):
+        assert value not in text, value
+
+    def keys(x):  # every key at any depth: none about age, birth, amounts or the user
+        if isinstance(x, dict):
+            return set(x) | set().union(*(keys(v) for v in x.values()))
+        if isinstance(x, list):
+            return set().union(*(keys(v) for v in x)) if x else set()
+        return set()
+
+    banned = ("age", "birth", "amount", "contribution", "user", "email", "exclusion", "notes")
+    assert not [k for k in keys(given) if set(k.split("_")) & set(banned)]
+    for model in (AssessmentResult, AssessmentCreated):
+        assert not any("user" in name or "email" in name for name in model.model_fields)
+
+
 # ---------- the check ----------
 
 
