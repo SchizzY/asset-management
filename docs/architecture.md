@@ -170,3 +170,35 @@ stored profile; tests check this for both scoring and recommendation.
   adds it.
 - The form and the API validate against the same shared cases
   (`contracts/assessment-validation.json`), so they accept exactly the same answers.
+
+## 7. Health checks
+
+Both are open without the API key, for Docker and monitoring. They return short
+codes only (no hosts, URLs, versions or error text), never call Yahoo or
+OpenRouter, and are cheap enough to poll every few seconds. The field names and
+codes are a stable contract (the /stats page reads them); add codes, don't rename.
+
+**API `GET /health`** (`api/health.py`). The header guard skips only the key
+check, for `GET` on exactly `/health`; host and origin checks still apply.
+
+```json
+{"status": "ok", "checks": {"database": "ok", "market_data": "live", "ai_summary": "ready"}}
+```
+
+| field | codes | meaning |
+|---|---|---|
+| `status` | `ok` / `degraded` / `down` | `down` (HTTP 503) only when the database is; `degraded` (200) when figures come from the snapshot or the AI summary is cooling down |
+| `database` | `ok` / `down` | `SELECT 1` within `DB_CONNECT_TIMEOUT` (2 s); reused for 2 s, one check at a time |
+| `market_data` | `live` / `snapshot` / `unknown` | outcome of the last attempt to reach Yahoo; `unknown` before the first |
+| `ai_summary` | `ready` / `cooling_down` / `not_configured` | no `OPENROUTER_API_KEY` is `not_configured`, which is not a fault |
+
+**Web `GET /api/health`** calls the API's `/health` (2 s timeout) and is always
+200 while Next.js answers, so an API outage doesn't restart the web container.
+
+```json
+{"status": "ok", "checks": {"web": "ok", "api": "ok"}}
+```
+
+`api` is the API's `status` (`ok` / `degraded` / `down`), `unreachable` (no
+answer, timeout, or not our API), or `not_configured` (no `API_URL`); `status`
+is `ok` only when `api` is.
