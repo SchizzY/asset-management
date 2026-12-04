@@ -104,3 +104,14 @@ class Event(Base):
     data: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+
+
+class ErasedUser(Base):
+    """A customer who was erased (migration 0008): never give them a new data key."""
+
+    __tablename__ = "erased_users"
+
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    erased_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

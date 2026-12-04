@@ -371,7 +371,8 @@ reset (it would need an email service), and the sign-in page says so.
   against `/api/auth/jwks` (fetched on first use, cached, one refetch on an unknown
   key id), the issuer, the audience and the expiry, with the algorithm fixed to
   EdDSA. A leaked API key alone can't impersonate anyone. Tokens never reach the
-  browser.
+  browser: they're minted in-process, and Better Auth's `/api/auth/token` route is
+  switched off (`disabledPaths`).
 - **Row-level security** (migration 0006): `api/db.py` sets `app.user_id` at the
   start of every transaction (`after_begin`; local to the transaction, so a pooled
   connection never carries it to the next request). The policies show the API
@@ -386,7 +387,7 @@ reset (it would need an email service), and the sign-in page says so.
 An assessment is permanent, yet a customer may ask us to delete their data. Both
 hold because each customer's personal answers are **locked with their own key**, and
 deleting the account throws the key away (`api/crypto.py`, `personal.py`,
-`vault.py`; migration 0007).
+`vault.py`; migrations 0007 and 0008).
 
 - `DATA_MASTER_KEY` (API only, never in the database) wraps a random 32-byte data
   key per customer, stored in `user_keys`. Each row's personal part is AES-256-GCM
@@ -395,6 +396,9 @@ deleting the account throws the key away (`api/crypto.py`, `personal.py`,
 - **Delete my account** (`/account`): the customer re-enters their password. Better
   Auth's `beforeDelete` calls `DELETE /me/data-key` with their token, and only if
   that succeeds deletes the login, its sessions and its credentials.
+- Erasure also records the user id in `erased_users`, and creating or erasing a
+  key takes a per-user lock, so a submit still in flight (another tab, or a token
+  minted just before) gets a 410 instead of a fresh key that nothing would erase.
 - After that, their rows are unchanged (`sealed_sha256` still matches) but the
   answers, age and amounts are unreadable to everyone, including the owner and
   anyone holding a database copy. The profile, scores, limits and funds stay

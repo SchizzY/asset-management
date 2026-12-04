@@ -55,6 +55,17 @@ def test_erasing_the_key_makes_the_result_not_found(client, payload, fake_sessio
     assert client.delete("/me/data-key").status_code == 204  # idempotent
 
 
+def test_an_erased_user_gets_no_new_key(client, payload, fake_session) -> None:
+    """A submit that lands after erasure (another tab, or already in flight while the
+    account is deleted) must not make a fresh key that nothing would ever erase."""
+    from models import UserKey
+
+    assert client.delete("/me/data-key").status_code == 204
+    res = client.post("/assessments", json=payload)
+    assert res.status_code == 410
+    assert not [o for o in fake_session.added if isinstance(o, UserKey)]
+
+
 def test_erasing_needs_a_signed_in_user(anon, client) -> None:
     from auth import current_user
     from main import app

@@ -801,6 +801,19 @@ def test_the_api_refuses_to_log_in_as_the_owner() -> None:
         assert run(check(URL)) == "allowed"
 
 
+def test_the_privileged_check_still_answers_before_the_tables_exist() -> None:
+    """Before migrations, a superuser or BYPASSRLS login must still be caught: the
+    check returns a row (not none) even when public.assessments is missing."""
+    import db
+
+    async def work(conn):
+        q = db._BYPASSES_RLS.replace("public.assessments", "public.no_such_table_yet")
+        return (await conn.execute(text(q))).all()
+
+    [row] = run(_in_rolled_back_transaction(work, OWNER_URL))
+    assert row[0] is not True  # the owner of nothing yet, not a superuser here
+
+
 def test_the_app_does_not_start_as_the_owner(monkeypatch) -> None:
     import db
     from fastapi.testclient import TestClient
@@ -927,7 +940,7 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
     since = datetime.now(UTC)
 
     async def work(conn):
-        for table in ("assessments", "assessment_summaries", "user_keys"):
+        for table in ("assessments", "assessment_summaries", "user_keys", "erased_users"):
             await conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
         # Events written for real, into this transaction.
         monkeypatch.setattr(events, "_insert", REAL_INSERT)
@@ -974,9 +987,11 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
 
         erased = await call("DELETE", "/me/data-key")
         after = [(await call("GET", path)).status_code, (await call("GET", f"{path}/summary")).status_code]
+        # A submit landing after erasure (another tab, or in flight) gets no new key.
+        late = (await call("POST", "/assessments", json=payload)).status_code
 
         # Now look as the owner, with nothing hidden.
-        for table in ("assessments", "assessment_summaries", "user_keys"):
+        for table in ("assessments", "assessment_summaries", "user_keys", "erased_users"):
             await conn.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
         stored_after = (await conn.execute(
             text("SELECT * FROM assessments WHERE id = :id"), {"id": created["id"]})).mappings().one()
@@ -985,6 +1000,10 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
             {"id": created["id"]})).mappings().one()
         keys_after = (await conn.execute(
             text("SELECT count(*) FROM user_keys WHERE user_id = :u"), {"u": USER_A})).scalar_one()
+        marked = (await conn.execute(
+            text("SELECT count(*) FROM erased_users WHERE user_id = :u"), {"u": USER_A})).scalar_one()
+        rows_after = (await conn.execute(
+            text("SELECT count(*) FROM assessments WHERE user_id = :u"), {"u": USER_A})).scalar_one()
         checks = (await conn.execute(text(
             """SELECT
                  profile IN ('conservative', 'moderately_conservative', 'balanced', 'growth', 'aggressive')
@@ -994,10 +1013,11 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
                FROM assessments WHERE id = :id"""), {"id": created["id"]})).one()
         stats_after = await counts()
         return (created, before, key_before, stats_before, stored_before, summary_before, erased,
-                after, stored_after, summary_after, keys_after, tuple(checks), stats_after)
+                after, stored_after, summary_after, keys_after, tuple(checks), stats_after,
+                (late, marked, rows_after))
 
     (created, before, key_before, stats_before, stored_before, summary_before, erased, after,
-     stored_after, summary_after, keys_after, checks, stats_after) = run(
+     stored_after, summary_after, keys_after, checks, stats_after, late) = run(
         _in_rolled_back_transaction(work, OWNER_URL))
 
     assert before[0] == 200 and before[1]["text"] == "A Moderately conservative mix."
@@ -1008,6 +1028,7 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
     assert dict(stored_after) == dict(stored_before)  # the row never changed
     assert bytes(stored_after["sealed_sha256"]) == _seal_of(stored_after)  # provably so
     assert keys_after == 0
+    assert late == (410, 1, 1)  # refused, marked erased, no new row
     # Readable without any key: what audit and statistics need.
     assert stored_after["profile"] == created["profile"]
     assert stored_after["scoring"]["binding_limit"]["code"] == created["bindingLimit"]["code"]

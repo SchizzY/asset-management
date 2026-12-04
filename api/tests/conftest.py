@@ -53,24 +53,23 @@ class FakeSession:
     async def rollback(self) -> None:
         pass
 
-    def begin_nested(self):
-        session = self
-
-        class _Savepoint:
-            async def __aenter__(self):
-                return session
-
-            async def __aexit__(self, *exc):
-                return False
-
-        return _Savepoint()
+    async def flush(self) -> None:
+        pass
 
     async def execute(self, statement):
-        """Only the erase DELETE is used without a database: drop that user's key."""
-        from models import UserKey
+        """Without a database: the per-user lock does nothing; erasing marks the user
+        (ErasedUser) and drops their key."""
+        from sqlalchemy.sql import Delete, Insert
 
-        user = statement.whereclause.right.value
-        self.added = [o for o in self.added if not (isinstance(o, UserKey) and o.user_id == user)]
+        from models import ErasedUser, UserKey
+
+        if isinstance(statement, Insert) and statement.table.name == "erased_users":
+            user = statement.compile().params["user_id"]
+            if await self.get(ErasedUser, user) is None:
+                self.added.append(ErasedUser(user_id=user))
+        elif isinstance(statement, Delete):
+            user = statement.whereclause.right.value
+            self.added = [o for o in self.added if not (isinstance(o, UserKey) and o.user_id == user)]
 
 
 def stored_assessment(session: FakeSession):

@@ -68,7 +68,10 @@ async def create_assessment(
     # the key later makes them unreadable without touching the row.
     row_id = uuid.uuid4()
     async with deadline():
-        key = await vault.data_key(session, user_id, create=True)
+        try:
+            key = await vault.data_key(session, user_id, create=True)
+        except vault.Erased:
+            raise HTTPException(status.HTTP_410_GONE, "This account has been deleted.") from None
         row = Assessment(
             id=row_id,
             created_at=submitted_at,

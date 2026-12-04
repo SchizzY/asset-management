@@ -49,7 +49,7 @@ class PrivilegedLogin(RuntimeError):
 # or the owner of the tables (or a member of the owner's role, who can become it).
 _BYPASSES_RLS = """
 SELECT r.rolsuper OR r.rolbypassrls OR pg_has_role(current_user, c.relowner, 'MEMBER')
-FROM pg_roles r JOIN pg_class c ON c.oid = to_regclass('public.assessments')
+FROM pg_roles r LEFT JOIN pg_class c ON c.oid = to_regclass('public.assessments')
 WHERE r.rolname = current_user
 """
 
