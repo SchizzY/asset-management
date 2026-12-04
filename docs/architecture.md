@@ -340,14 +340,15 @@ logged at warning and dropped. The browser fires its events without waiting and
 never shows an error from them.
 
 `GET /stats?days=7|30` (all time without `days`) is plain `count`/`GROUP BY` SQL.
-It needs the API key, like every route, and an `X-Stats-Token` header.
+It needs the API key, like every route, and either an `X-Stats-Token` header or
+an admin token (§ 13).
 
-**Access.** One shared `STATS_TOKEN`, set to the same value for the website and the
-API. It stays separate from accounts (an admin role is a possible next step); the API
+**Access.** Admins (§ 13) get straight in. For anyone else, one shared
+`STATS_TOKEN`, set to the same value for the website and the API. Either way the API
 reads `/stats` through a session with no user set, which row-level security shows
 no assessments at all:
 
-- unset: `/stats` is a 404. The Next proxy (`web/src/proxy.ts`) checks this before
+- unset: `/stats` is a 404 for everyone but admins. The Next proxy (`web/src/proxy.ts`) checks this before
   the page renders, because a page that has started streaming can't return a 404;
 - the page asks for the token once, through a Server Action that compares it in
   constant time and keeps it in an `httpOnly`, `SameSite=Strict` cookie scoped to
@@ -427,3 +428,56 @@ deleting the account throws the key away (`api/crypto.py`, `personal.py`,
   `api/scripts/rotate_master_key.py` as the owner (it re-wraps `user_keys` only),
   then drop the old key. If the master key is lost, every customer's answers are
   unreadable.
+
+## 13. Admins and the /admin page
+
+**The role.** One table, `auth.admins` (`user_id` → `auth.user`, deleted with the
+account), created by `pnpm auth:migrate` (`web/src/lib/admin/schema.ts`). Better
+Auth doesn't know it exists, so none of its HTTP endpoints can read or change it.
+Better Auth's own admin plugin was left out on purpose: it adds browser-reachable
+set-role, ban and impersonate endpoints this app doesn't need. The only way to
+grant or revoke is `web/scripts/admin.mts` on the server (`pnpm admin:grant`,
+`admin:revoke`, `admin:list`, or the `docker compose run` form in the README),
+which logs in as `asset_management_auth`.
+
+**Checked on every request, server-side.** `currentAdmin` (`web/src/lib/admin/role.ts`)
+looks up the session and then the table, with no cache, so a revoke works on the
+next page load. A failed lookup counts as "not an admin".
+
+- The Next proxy (`web/src/proxy.ts`) answers 404 to `/admin` for anyone who isn't
+  an admin, signed in or not, before the page starts streaming (prefetches
+  included). The page checks again and renders the not-found page if the proxy
+  was somehow bypassed.
+- `/stats`: admins skip the token form; the proxy's 404 when `STATS_TOKEN` is unset
+  now applies to non-admins only.
+
+**How the API knows.** The API can't read `auth` (separate logins), so the Next
+server proves it. Right after `currentAdmin` succeeds it mints a 60-second token
+with Better Auth's in-process `signJWT` (server-only: it has no HTTP route), same
+signing key as customers' tokens, but audience `asset-management-admin` instead of
+`asset-management-api`. `api/auth.py`'s `current_admin` checks it like a customer token
+(EdDSA signature, issuer, expiry, `sub`) but with that audience. The audiences keep
+the two apart: a customer's token is refused as an admin's and the reverse. A
+leaked API key alone is not enough; nothing a browser can reach mints either kind.
+
+| API route | Needs |
+|---|---|
+| `GET /admin/status` | API key + admin token (403 without) |
+| `GET /stats` | API key + admin token, or API key + `X-Stats-Token`. A request that sends an `Authorization` header is judged on it alone |
+
+**What `/admin` shows** (`web/src/components/admin/admin-view.tsx`):
+
+- **Health:** website, API, database, fund prices (live or saved, with when Yahoo
+  last answered and when we last fell back) and the AI summary (on or off, when
+  the model last answered or failed, and the failure's kind, never its text). The
+  times are held in the API's memory, so they start again at each restart. Like
+  `/health`, nothing here calls Yahoo or OpenRouter.
+- **Versions:** scorer, recommender, AI summary prompt, questionnaire format.
+- **Settings:** the public address and whether the API's `AUTH_ISSUER` matches it,
+  `TRUST_PROXY`, the rate limits, the API's allowed hosts and origins, the AI model.
+  `STATS_TOKEN` (web and API) and `OPENROUTER_API_KEY` are only "Set" or "Not set".
+- **Usage:** the `/stats` view.
+
+Never shown: a secret's value, database URLs, anyone's answers, emails or other
+per-user data. The Playwright test reads every secret in `.env.local` and checks
+that none is in the page's HTML.

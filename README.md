@@ -118,7 +118,33 @@ Optional rate-limit settings for the web server (in `web/.env.local`; defaults s
 
 Optional: set the same `STATS_TOKEN` (32+ random characters) in `api/.env` and
 `web/.env.local` to turn on http://localhost:3000/stats, a page of usage and
-failure counts. You type the token once. Without it, `/stats` is a 404.
+failure counts, for people who aren't admins. You type the token once. Without
+it, `/stats` is a 404 for everyone but admins.
+
+### Make yourself admin
+
+An admin sees http://localhost:3000/admin: whether each part is working (website,
+API, database, fund prices, AI summary), the scorer and recommender versions, the
+current settings (secrets only as "Set" or "Not set"), and the `/stats` numbers.
+Admins also open `/stats` without the token. Everyone else gets a 404 for `/admin`.
+
+The role can only be given or taken away from the server's command line, never
+from the website. Sign up on the website first, then:
+
+```sh
+# Without Docker (in web/, uses AUTH_DATABASE_URL from .env.local)
+pnpm admin:grant you@example.com
+pnpm admin:revoke you@example.com
+pnpm admin:list
+
+# With Docker (next to docker-compose.yml, while the stack is up)
+docker compose run --rm --no-deps web node scripts/admin.mts grant you@example.com
+docker compose run --rm --no-deps web node scripts/admin.mts revoke you@example.com
+docker compose run --rm --no-deps web node scripts/admin.mts list
+```
+
+It takes effect on your next page load: no restart, no signing out. Your account
+page then shows "Open the admin page".
 
 **Tests:**
 
@@ -153,10 +179,12 @@ cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-i
   with a key per customer; deleting the account deletes the key, so the stored
   answers become unreadable for good while the anonymous result (profile, scores,
   funds) stays for audit and statistics. Backups make that complete within 30 days.
-- **Stats behind a shared token.** `/stats` counts how far people get and what
+- **Stats and an admin page.** `/stats` counts how far people get and what
   fails, from an insert-only event log that holds codes only, never answers or who
-  it was. Access is one shared `STATS_TOKEN`, separate from customer accounts.
-  Next: an admin role.
+  it was. Admins (given the role by a server command, never the website) see it and
+  `/admin`, a health, versions and settings page. A shared `STATS_TOKEN` still opens
+  `/stats` for others. Next: an audit log of who granted what, and alerts when a
+  health check fails.
 - **Fund-list gaps are disclosed, not solved.**
   - There are no currency-hedged funds, so EUR and GBP customers carry US-dollar
     risk. The results page warns about it, prominently for cautious profiles.

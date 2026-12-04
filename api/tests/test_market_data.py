@@ -224,6 +224,16 @@ def test_exception_falls_back_to_snapshot(download):
     assert data.by_ticker["VTI"].last_close == 372.84
 
 
+def test_last_live_and_fallback_times_for_the_admin_page(download):
+    assert md.last_times() == {"last_live_at": None, "last_fallback_at": None}
+    download.result = frame({"VTI": old_fund()})
+    run(["VTI"])
+    assert md.last_times()["last_live_at"] and md.last_times()["last_fallback_at"] is None
+    download.exc = RuntimeError("down")
+    run(["BND"])
+    assert md.last_times()["last_fallback_at"]
+
+
 def test_cooldown_after_failure_skips_provider(download):
     download.exc = RuntimeError("down")
     run(["VTI"])

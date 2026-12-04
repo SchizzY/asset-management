@@ -89,7 +89,7 @@ export class RateLimiter {
 
 type Env = Record<string, string | undefined>;
 
-function positiveInt(value: string | undefined, fallback: number): number {
+export function positiveInt(value: string | undefined, fallback: number): number {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }

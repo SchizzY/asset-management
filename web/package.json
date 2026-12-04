@@ -9,7 +9,10 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "auth:migrate": "node --env-file-if-exists=.env.local scripts/auth-migrate.mts"
+    "auth:migrate": "node --env-file-if-exists=.env.local scripts/auth-migrate.mts",
+    "admin:grant": "node --env-file-if-exists=.env.local scripts/admin.mts grant",
+    "admin:revoke": "node --env-file-if-exists=.env.local scripts/admin.mts revoke",
+    "admin:list": "node --env-file-if-exists=.env.local scripts/admin.mts list"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

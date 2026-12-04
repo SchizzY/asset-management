@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { DeleteAccount } from "@/components/auth/delete-account";
 import { PageShell } from "@/components/results/page-shell";
 import { StartAgain } from "@/components/results/start-again";
+import { isAdmin } from "@/lib/admin/role";
 import { auth } from "@/lib/auth";
 import { ResultUnavailable, listAssessments } from "@/lib/results/api";
 import { PROFILE_LABEL, day } from "@/lib/results/copy";
@@ -26,10 +27,19 @@ export default function AccountPage() {
 async function Account() {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) redirect(signInHref("/account"));
+  const admin = await isAdmin(session.user.id).catch(() => false);
   return (
     <div className="max-w-2xl py-12 sm:py-16">
       <p className="mb-3 text-xs tracking-[0.2em] text-muted-foreground uppercase">Your account</p>
       <h1 className="text-4xl sm:text-5xl">{session.user.email}</h1>
+      {admin && (
+        <p className="mt-4 text-sm">
+          You are an admin.{" "}
+          <Link href="/admin" className="underline underline-offset-4 hover:no-underline">
+            Open the admin page
+          </Link>
+        </p>
+      )}
       <section aria-labelledby="my-assessments" className="mt-12 border-t border-foreground pt-8">
         <h2 id="my-assessments" className="text-2xl">My assessments</h2>
         <Suspense fallback={<p className="mt-3 text-sm text-muted-foreground">Loading your results…</p>}>
