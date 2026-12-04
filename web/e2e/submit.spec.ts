@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { CREATED, DRAFT, STORAGE_KEY, mockApi, seedDraft } from "./fixtures";
 
 const RESULT_URL = /\/assessments\/00000000-0000-4000-8000-000000000000$/;
