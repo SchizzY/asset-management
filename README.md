@@ -95,7 +95,7 @@ cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-i
 - **No accounts.** A result is reachable by anyone who has its link (an
   unguessable id). Answers are not tied to a person. Submitting and opening
   results are rate-limited on the Next server, in memory (one server only; see
-  [architecture](docs/architecture.md#7-rate-limits)). Without accounts, a person
+  [architecture](docs/architecture.md#9-rate-limits)). Without accounts, a person
   is recognised by their IP address, and only when a reverse proxy we control
   reports it (`TRUST_PROXY=1`). Otherwise everyone shares one, larger,
   per-minute allowance. Next:

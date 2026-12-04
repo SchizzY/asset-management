@@ -3,6 +3,7 @@
 // route handler does, so the key never reaches the browser.
 
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { LIMITS, check, clientKey } from "@/lib/rate-limit";
 import type { AssessmentResult, Summary } from "./types";
 
@@ -24,6 +25,8 @@ export async function getAssessment(id: string): Promise<Lookup> {
   // One count per page view. This runs while the page streams, after its 200 has
   // been sent, so the page shows a message instead of answering 429. The AI summary
   // is part of the same view and isn't counted separately.
+  // connection() first: the limiter reads the clock, which Next refuses during prerendering.
+  await connection();
   if (!check(LIMITS.results, clientKey(await headers())).ok) return { kind: "rate_limited" };
 
   const apiUrl = process.env.API_URL;
