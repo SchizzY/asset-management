@@ -13,10 +13,11 @@ import {
   lineNotes,
   money,
   pct,
+  usd,
   portfolioNotices,
   type AssetClass,
 } from "@/lib/results/copy";
-import type { AssessmentResult, Holding, Profile } from "@/lib/results/types";
+import type { AssessmentResult, Holding, Metrics, Profile } from "@/lib/results/types";
 import { StartAgain } from "./start-again";
 
 export async function Result({ params }: { params: Promise<{ id: string }> }) {
@@ -185,9 +186,24 @@ function Allocation({ r }: { r: AssessmentResult }) {
 
 // ---------- 4. the funds ----------
 
+/** The day most prices are from, so it can be said once instead of on every row. */
+function priceDay(r: AssessmentResult): string | null {
+  const counts = new Map<string, number>();
+  for (const m of Object.values(r.marketData.byTicker)) {
+    if (m.lastCloseDate) counts.set(m.lastCloseDate, (counts.get(m.lastCloseDate) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** Price, with its date only when it differs from the one stated above the table. */
+function priceText(m: Metrics | undefined, common: string | null): [string, string | null] {
+  return [usd(m?.lastClose), m?.lastCloseDate && m.lastCloseDate !== common ? day(m.lastCloseDate) : null];
+}
+
 function Holdings({ r }: { r: AssessmentResult }) {
   const cur = r.portfolio.baseCurrency;
   const md = r.marketData.byTicker;
+  const common = priceDay(r);
   return (
     <section className="border-t border-foreground py-10" aria-labelledby="funds">
       <h2 id="funds" className="mb-2 text-2xl">
@@ -195,7 +211,8 @@ function Holdings({ r }: { r: AssessmentResult }) {
       </h2>
       <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
         One low-cost index fund for each part. The figures describe the past year or three; they
-        are not a forecast. {dataSourceLine(r)}
+        are not a forecast. Prices are the last close of one share, in US dollars
+        {common ? `, on ${day(common)}` : ""}. {dataSourceLine(r)}
       </p>
       <ul className="divide-y divide-border border-y border-foreground md:hidden">
         {r.portfolio.lines.map((l) => (
@@ -205,11 +222,14 @@ function Holdings({ r }: { r: AssessmentResult }) {
       <div className="hidden md:block">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-foreground text-left text-xs text-muted-foreground">
+            <tr className="border-b border-foreground text-left text-xs whitespace-nowrap text-muted-foreground">
               <th className="py-2 pr-4 font-normal">Fund</th>
               <th className="py-2 pr-4 text-right font-normal">Share</th>
               <th className="py-2 pr-4 text-right font-normal">Amount</th>
               <th className="py-2 pr-4 text-right font-normal">Fee / yr</th>
+              <th className="py-2 pr-4 text-right font-normal" title="Last closing price of one share, in US dollars">
+                Price
+              </th>
               <th className="py-2 pr-4 text-right font-normal">Last year</th>
               <th className="py-2 pr-4 text-right font-normal">3 yrs, per yr</th>
               <th className="py-2 pr-4 text-right font-normal" title="How much the price typically moves in a year">
@@ -251,6 +271,12 @@ function Holdings({ r }: { r: AssessmentResult }) {
                     )}
                   </td>
                   <td className="py-3 pr-4 text-right tabular-nums">{pct(l.expenseRatioPct)}</td>
+                  <td className="py-3 pr-4 text-right tabular-nums">
+                    {l.ticker && priceText(m, common)[0]}
+                    {l.ticker && priceText(m, common)[1] && (
+                      <span className="block text-xs text-muted-foreground">{priceText(m, common)[1]}</span>
+                    )}
+                  </td>
                   <td className="py-3 pr-4 text-right tabular-nums">{pct(m?.return1yPct, { sign: true })}</td>
                   <td className="py-3 pr-4 text-right tabular-nums">
                     {young ? (
@@ -314,6 +340,7 @@ function HoldingCard({ line: l, r }: { line: Holding; r: AssessmentResult }) {
   const figures: [string, string][] = l.ticker
     ? [
         ["Fee / yr", pct(l.expenseRatioPct)],
+        ["Price", priceText(m, priceDay(r)).filter(Boolean).join(" on ")],
         ["Last year", pct(m?.return1yPct, { sign: true })],
         ["3 yrs, per yr", young ? "too new" : pct(m?.return3yAnnualisedPct, { sign: true })],
         ["Typical swing", pct(m?.volatility1yPct)],

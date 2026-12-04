@@ -215,6 +215,12 @@ export const money = (amount: number, currency: string) =>
     maximumFractionDigits: amount >= 1000 ? 0 : 2,
   }).format(amount);
 
+/** A fund's share price. Every fund in the list is US-listed, so prices are in dollars. */
+export const usd = (v: number | null | undefined) =>
+  v === null || v === undefined
+    ? "—"
+    : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(v);
+
 export const pct = (v: number | null | undefined, { sign = false } = {}) =>
   v === null || v === undefined
     ? "—"
