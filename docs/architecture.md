@@ -161,12 +161,55 @@ stored profile; tests check this for both scoring and recommendation.
 
 ## 6. Who can change what
 
-- The **API** logs in as `asset_management_app`: `SELECT` and `INSERT` on `assessments`,
-  nothing else (`api/scripts/create_app_role.sql`).
+- The **API** logs in as `asset_management_app`: `SELECT` and `INSERT` on its tables,
+  nothing else (`api/scripts/create_app_role.sql`; later tables get the same
+  rights through default privileges).
 - **Migrations** run as the table owner (`MIGRATIONS_DATABASE_URL`).
-- Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments or their
-  AI summaries: triggers reject them.
+- Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments, their
+  AI summaries or events: triggers reject them.
 - The browser never sees the API key; it only talks to the Next server, which
   adds it.
 - The form and the API validate against the same shared cases
   (`contracts/assessment-validation.json`), so they accept exactly the same answers.
+
+## 7. Events and the /stats page
+
+An `events` table (migration 0005) records what happened, so `/stats` can show how
+far people get and where things fail. It holds **codes only**: a type, an optional
+assessment id and visit id, and a small `data` object (a profile, a limit code, a
+part letter, an HTTP status, a summary reject category, a market data source).
+Never answers, notes or anything about a person. The database enforces an allow-list
+of types and a 256-byte cap on `data`; there is no foreign key, so an event never
+blocks the record it describes.
+
+| Event | Written by | Data |
+|---|---|---|
+| `questionnaire_started`, `step_completed`, `review_opened` | browser → `POST /api/events` (Next: Origin check, 1 KB cap, allow-list) → `POST /events` | part `A`/`B`/`C` |
+| `submitted` | `POST /assessments` | profile, binding limit code |
+| `submit_failed` | the 422 and 503 handlers, for `POST /assessments` | status |
+| `summary_shown` / `summary_rejected` / `summary_unavailable` | `GET /assessments/:id/summary` | reject category |
+| `market_data` | `GET /assessments/:id` | `live`, `snapshot`, `mixed`, `unavailable` |
+
+The **visit id** is a random uuid kept with the questionnaire draft in the browser
+and sent as `X-Visit-Id` on submit, so the funnel counts visits, not clicks.
+
+**Logging never breaks or slows the app.** Server events are written after the
+response has been sent (FastAPI background tasks), each in its own short session
+with a 2 s limit, so the submit's 6 s deadline is untouched. A failed write is
+logged at warning and dropped. The browser fires its events without waiting and
+never shows an error from them.
+
+`GET /stats?days=7|30` (all time without `days`) is plain `count`/`GROUP BY` SQL.
+It needs the API key, like every route, and an `X-Stats-Token` header.
+
+**Access (interim, until accounts exist; then an admin role).** One shared
+`STATS_TOKEN`, set to the same value for the website and the API:
+
+- unset: `/stats` is a 404. The Next proxy (`web/src/proxy.ts`) checks this before
+  the page renders, because a page that has started streaming can't return a 404;
+- the page asks for the token once, through a Server Action that compares it in
+  constant time and keeps it in an `httpOnly`, `SameSite=Strict` cookie scoped to
+  `/stats` for 8 hours (`Secure` over https). That is the simplest option that keeps
+  the token out of URLs, history, logs and page scripts. A query-string token would
+  leak into all of those, and Basic auth can't be signed out of;
+- the Next server, not the cookie, sends the token to the API, which checks it again.

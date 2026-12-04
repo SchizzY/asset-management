@@ -13,8 +13,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import uuid  # noqa: E402
 
+import events  # noqa: E402
 from db import get_session  # noqa: E402
 from main import app  # noqa: E402
+
+# The real event writer, kept before the recorded_events fixture swaps it out.
+REAL_INSERT = events._insert
 
 
 class FakeSession:
@@ -69,6 +73,19 @@ def no_network_prices(request, monkeypatch):
         return md.MarketData(md._overall(by_ticker), md._now(), md._snapshot()[0], by_ticker)
 
     monkeypatch.setattr(market_data, "get_metrics", snapshot_only)
+
+
+@pytest.fixture(autouse=True)
+def recorded_events(monkeypatch) -> list:
+    """Events are captured here instead of written (the unit tests have no database).
+    Tests of the real writer put REAL_INSERT back."""
+    rows: list = []
+
+    async def capture(row) -> None:
+        rows.append(row)
+
+    monkeypatch.setattr(events, "_insert", capture)
+    return rows
 
 
 @pytest.fixture

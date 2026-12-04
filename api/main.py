@@ -9,9 +9,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import exc as sa_exc
+from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import config
+import events
 from db import engine
 from router import router
 from schemas import AssessmentRequest
@@ -42,6 +44,14 @@ KNOWN_FIELDS = {f.alias or name for name, f in AssessmentRequest.model_fields.it
 UNKNOWN = "<unknown field>"
 
 
+def _submit_failed(request: Request, status: int) -> BackgroundTask | None:
+    """A submit_failed event, written after the response is sent, for failed submissions only."""
+    if request.method != "POST" or request.url.path != "/assessments":
+        return None
+    visit = events.parse_visit_id(request.headers.get("x-visit-id"))
+    return BackgroundTask(events.record, "submit_failed", visit_id=visit, status=status)
+
+
 def _safe_loc(loc: tuple) -> list[str | int]:
     head, *rest = loc or ("body",)
     return [head if head in ("body", "query", "path", "header") else UNKNOWN] + [
@@ -59,7 +69,9 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     fields = sorted({".".join(str(p) for p in e["loc"][1:]) or "body" for e in errors})
     log.warning("rejected %s %s -> 422 invalid fields: %s",
                 request.method, request.url.path, ", ".join(fields))
-    return JSONResponse({"detail": errors}, status_code=422)
+    return JSONResponse(
+        {"detail": errors}, status_code=422, background=_submit_failed(request, 422)
+    )
 
 
 # Errors that mean "the database can't be reached or isn't answering" (asyncpg
@@ -81,6 +93,8 @@ async def database_unavailable(request: Request, exc: Exception) -> JSONResponse
         {"detail": "Service temporarily unavailable."},
         status_code=503,
         headers={"Retry-After": "5"},
+        # Tried after the response; with the database down it will usually be dropped.
+        background=_submit_failed(request, 503),
     )
 
 
