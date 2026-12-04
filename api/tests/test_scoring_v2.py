@@ -134,6 +134,15 @@ def test_band_edges() -> None:
     assert [scoring.band(round(c - 0.01, 2), V2) for c in V2.cutoffs] == [0, 1, 2, 3]
 
 
+def test_explain_uses_v2_bands_and_refuses_unknown_versions() -> None:
+    rec = score(EXAMPLES[1][1]).to_record()  # house deposit in 18 months
+    first, capped = scoring.explain(rec)
+    assert first.endswith("in the growth band (57.27 to under 74.38).")
+    assert capped == "Capped at conservative: Money is needed within 2 years."
+    with pytest.raises(ValueError, match="unknown scoring version"):
+        scoring.explain({**rec, "version": "scoring_v9"})
+
+
 def test_record_is_deterministic_and_round_trips() -> None:
     a = EXAMPLES[1][1]  # house deposit in 18 months
     rec = score(a).to_record()

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DRAFT, seedDraft } from "./fixtures";
+import { CREATED, DRAFT, seedDraft } from "./fixtures";
 
 /** Opens the questionnaire on Part C with the draft restored; counts submissions. */
 async function openPartC(page: Page, { delayMs = 0 } = {}) {
@@ -10,7 +10,7 @@ async function openPartC(page: Page, { delayMs = 0 } = {}) {
     await route.fulfill({
       status: 201,
       contentType: "application/json",
-      body: JSON.stringify({ id: "00000000-0000-4000-8000-000000000000", message: "assessments" }),
+      body: JSON.stringify(CREATED),
     });
   });
   await page.goto("/questionnaire");

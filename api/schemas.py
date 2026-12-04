@@ -1,12 +1,13 @@
-"""Inbound payload for POST /assessments.
+"""Payload and response for POST /assessments.
 
-Mirrors the frontend's zod schema and `toSubmission()` in
+The payload mirrors the frontend's zod schema and `toSubmission()` in
 web/src/lib/questionnaire/schema.ts, but trusts none of it: every field is
 re-validated here. Option values must match web/src/lib/questionnaire/options.ts.
 """
 
 import math
 import re
+import uuid
 from datetime import date
 from typing import Literal
 
@@ -125,3 +126,25 @@ class AssessmentRequest(BaseModel):
         if _CONTROL.search(v):
             raise ValueError("contains control characters")
         return v.strip() or None
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, validate_by_name=True, frozen=True)
+
+
+class BindingLimit(_Out):
+    code: str
+    max_profile: str
+    reason: str
+
+
+class AssessmentCreated(_Out):
+    """Response to POST /assessments. The full explanation is in the stored record."""
+
+    id: uuid.UUID
+    message: str = "assessments"
+    profile: str
+    scoring_version: str
+    # The hard limit that lowered the profile, if one did.
+    binding_limit: BindingLimit | None
+    reasons: list[str]

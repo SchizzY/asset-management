@@ -5,6 +5,7 @@ from datetime import date
 from typing import get_args
 
 import pytest
+from pydantic.alias_generators import to_camel
 
 import scoring
 from schemas import AssessmentRequest
@@ -311,3 +312,32 @@ def test_record_round_trips_through_json() -> None:
     rec = score(EXAMPLES[1][1], AS_OF).to_record()
     assert json.loads(json.dumps(rec)) == rec
     assert rec["binding_limit"]["code"] == "short_horizon"
+
+
+def test_answers_from_stored_inputs_skip_todays_validation() -> None:
+    # Stored years ago at 110: re-validating today would reject it, re-scoring must not.
+    a = EXAMPLES[0][1]
+    inputs = {to_camel(f): getattr(a, f) for f in Answers.__dataclass_fields__}
+    inputs |= {"yearOfBirth": 1900, "baseCurrency": "USD", "notes": None}
+    assert Answers.from_inputs(inputs) == replace(a, year_of_birth=1900)
+
+
+@pytest.mark.parametrize(
+    "profile, band_text",
+    [
+        ("conservative", "(below 28)"),
+        ("balanced", "(59 to under 84)"),
+        ("aggressive", "(92 or above)"),
+    ],
+)
+def test_explain_names_the_band(profile, band_text) -> None:
+    r = next(score(a, AS_OF) for _, a, _ in EXAMPLES if score(a, AS_OF).score_profile == profile)
+    [first, *_] = scoring.explain(r.to_record())
+    assert f"combine to {r.combined:.2f}, in the {profile} band {band_text}." in first
+
+
+def test_explain_adds_binding_limit_only() -> None:
+    rec = score(EXAMPLES[1][1], AS_OF).to_record()  # short horizon binds
+    assert scoring.explain(rec)[1:] == ["Capped at conservative: Money is needed within 2 years."]
+    rec = score(EXAMPLES[17][1], AS_OF).to_record()  # growth cap fires, doesn't bind
+    assert len(scoring.explain(rec)) == 1

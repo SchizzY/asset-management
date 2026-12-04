@@ -34,6 +34,23 @@ export async function seedDraft(page: Page, state: unknown) {
   await page.reload();
 }
 
+/** What POST /assessments returns (see AssessmentCreated in api/schemas.py). */
+export const CREATED = {
+  id: "00000000-0000-4000-8000-000000000000",
+  message: "assessments",
+  profile: "balanced",
+  scoringVersion: "scoring_v2",
+  bindingLimit: {
+    code: "loss_up_to_15",
+    maxProfile: "balanced",
+    reason: "Accepts at most a 15% loss in a year.",
+  },
+  reasons: [
+    "Capacity 95.93 and tolerance 69.50 combine to 76.11, in the aggressive band (74.38 or above).",
+    "Capped at balanced: Accepts at most a 15% loss in a year.",
+  ],
+};
+
 export async function mockApi(page: Page) {
   const posts: unknown[] = [];
   await page.route("**/api/assessments", (route) => {
@@ -41,7 +58,7 @@ export async function mockApi(page: Page) {
     return route.fulfill({
       status: 201,
       contentType: "application/json",
-      body: JSON.stringify({ id: "00000000-0000-4000-8000-000000000000", message: "assessments" }),
+      body: JSON.stringify(CREATED),
     });
   });
   return posts;

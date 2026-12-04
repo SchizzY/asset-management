@@ -1,54 +1,93 @@
-"""Integration tests against the real Postgres in api/.env (skipped if absent).
+"""Integration tests against the real Postgres in api/.env.
 
+Skipped if DATABASE_URL isn't set or the database can't be reached.
 Run migrations first: poetry run alembic upgrade head
 """
 
 import asyncio
+from datetime import UTC
 from pathlib import Path
 
+import asyncpg
+import httpx
 import pytest
 from dotenv import dotenv_values
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+import scoring
+from conftest import API_KEY
+from db import get_session
+from main import app
 
 URL = dotenv_values(Path(__file__).resolve().parent.parent / ".env").get("DATABASE_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="DATABASE_URL not set in api/.env")
+
+
+def _unreachable() -> str | None:
+    if not URL:
+        return "DATABASE_URL not set in api/.env"
+
+    async def probe() -> None:
+        conn = await asyncpg.connect(URL.replace("+asyncpg", ""), timeout=3)
+        await conn.close()
+
+    try:
+        asyncio.run(probe())
+    except (OSError, TimeoutError) as e:  # not auth errors: a wrong password should fail loudly
+        return f"database unreachable ({type(e).__name__})"
+    return None
+
+
+SKIP_REASON = _unreachable()
+pytestmark = pytest.mark.skipif(SKIP_REASON is not None, reason=SKIP_REASON or "")
+
+# A scored row that satisfies the assessments_scored check (migration 0002).
+INSERT_SCORED = text(
+    "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring) "
+    "VALUES (gen_random_uuid(), 1, '{\"test\": true}', 'balanced', 'scoring_v1', "
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}') RETURNING id"
+)
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-async def _insert_then(statement: str) -> str:
-    """Insert a row, try `statement` on it, then roll everything back.
+async def _in_rolled_back_transaction(work):
+    """Run `work(conn)` inside one transaction that is always rolled back.
 
     The table is immutable, so a committed test row could never be removed.
-    Everything runs in one transaction that is always rolled back.
     """
     engine = create_async_engine(URL)
     try:
         async with engine.connect() as conn:
             outer = await conn.begin()
             try:
-                row_id = (
-                    await conn.execute(
-                        text(
-                            "INSERT INTO assessments (id, input_version, inputs) "
-                            "VALUES (gen_random_uuid(), 1, '{\"test\": true}') RETURNING id"
-                        )
-                    )
-                ).scalar_one()
-                try:
-                    async with conn.begin_nested():
-                        await conn.execute(text(statement), {"id": row_id})
-                    return "allowed"
-                except DBAPIError as e:
-                    return str(e.orig)
+                return await work(conn)
             finally:
                 await outer.rollback()
     finally:
         await engine.dispose()
+
+
+async def _try(conn, statement, params=None) -> str:
+    try:
+        async with conn.begin_nested():
+            await conn.execute(text(statement) if isinstance(statement, str) else statement, params)
+        return "allowed"
+    except DBAPIError as e:
+        return str(e.orig)
+
+
+async def _insert_then(statement: str) -> str:
+    """Insert a scored row, then try `statement` on it."""
+
+    async def work(conn):
+        row_id = (await conn.execute(INSERT_SCORED)).scalar_one()
+        return await _try(conn, statement, {"id": row_id})
+
+    return await _in_rolled_back_transaction(work)
 
 
 async def _count() -> int:
@@ -60,14 +99,52 @@ async def _count() -> int:
         await engine.dispose()
 
 
-def test_tests_leave_no_rows_behind() -> None:
+async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
+    """POST through the real app and session, then read the stored row, all rolled back."""
+
+    async def work(conn):
+        session = AsyncSession(
+            bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False
+        )
+
+        async def real_session():
+            yield session
+
+        app.dependency_overrides[get_session] = real_session
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost", headers={"X-API-Key": API_KEY}
+        ) as client:
+            res = await client.post("/assessments", json=payload)
+        await session.close()
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT created_at, input_version, inputs, profile, scoring_version, scoring "
+                    "FROM assessments WHERE id = :id"
+                ),
+                {"id": res.json()["id"]},
+            )
+        ).mappings().one()
+        return res, dict(row)
+
+    return await _in_rolled_back_transaction(work)
+
+
+def test_tests_leave_no_rows_behind(payload) -> None:
     before = run(_count())
     run(_insert_then("UPDATE assessments SET input_version = 2 WHERE id = :id"))
+    run(_post_and_read_back(payload))
     assert run(_count()) == before
 
 
 def test_update_is_rejected() -> None:
     err = run(_insert_then("UPDATE assessments SET input_version = 2 WHERE id = :id"))
+    assert "immutable" in err and "UPDATE" in err
+
+
+def test_score_cannot_be_rewritten() -> None:
+    err = run(_insert_then("UPDATE assessments SET profile = 'aggressive' WHERE id = :id"))
     assert "immutable" in err and "UPDATE" in err
 
 
@@ -79,3 +156,72 @@ def test_delete_is_rejected() -> None:
 def test_truncate_is_rejected() -> None:
     err = run(_insert_then("TRUNCATE assessments"))
     assert "immutable" in err and "TRUNCATE" in err
+
+
+@pytest.mark.parametrize(
+    "columns, values",
+    [
+        ("", ""),  # no score at all
+        (", profile, scoring_version", ", 'balanced', 'scoring_v1'"),  # no record
+        (", profile, scoring_version, scoring", ", 'balanced', 'scoring_v1', '{}'"),  # empty record
+        (  # profile column disagrees with the record
+            ", profile, scoring_version, scoring",
+            ", 'aggressive', 'scoring_v1', '{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'",
+        ),
+        (  # version column disagrees with the record
+            ", profile, scoring_version, scoring",
+            ", 'balanced', 'scoring_v2', '{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'",
+        ),
+        (  # not one of the five profiles
+            ", profile, scoring_version, scoring",
+            ", 'yolo', 'scoring_v1', '{\"profile\": \"yolo\", \"version\": \"scoring_v1\"}'",
+        ),
+    ],
+)
+def test_new_rows_must_carry_a_consistent_score(columns, values) -> None:
+    statement = (
+        f"INSERT INTO assessments (id, input_version, inputs{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}'{values})"
+    )
+
+    async def work(conn):
+        return await _try(conn, statement)
+
+    err = run(_in_rolled_back_transaction(work))
+    assert "assessments_scored" in err
+
+
+def test_post_stores_score_with_answers(payload) -> None:
+    res, row = run(_post_and_read_back(payload))
+    assert res.status_code == 201
+    body = res.json()
+    assert row["inputs"] == payload
+    assert row["profile"] == body["profile"] == row["scoring"]["profile"]
+    assert row["scoring_version"] == body["scoringVersion"] == scoring.VERSION
+    assert body["reasons"] == scoring.explain(row["scoring"])
+    binding = row["scoring"]["binding_limit"]
+    assert binding is not None  # the default payload is capped by its -15% loss answer
+    assert body["bindingLimit"] == {
+        "code": binding["code"], "maxProfile": binding["max_profile"], "reason": binding["reason"],
+    }
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"drawdownReaction": "sell_all", "maxLoss": "-30_plus", "portfolioPreference": "C"},
+        {"horizon": "lt_2y"},
+        {"yearOfBirth": 1950, "monthlyContribution": 0},
+    ],
+)
+def test_stored_row_alone_explains_the_profile(payload, overrides) -> None:
+    """Six months on, re-scoring the stored answers with the stored version on the stored
+    date reproduces the stored record exactly, using nothing but the row."""
+    _, row = run(_post_and_read_back({**payload, **overrides}))
+    scored_on = row["created_at"].astimezone(UTC).date()
+    assert row["scoring"]["as_of"] == scored_on.isoformat()
+    assert row["scoring_version"] == "scoring_v2"
+    version = scoring.get_version(row["scoring_version"])
+    again = scoring.score(scoring.Answers.from_inputs(row["inputs"]), scored_on, version)
+    assert again.to_record() == row["scoring"]
+    assert again.profile == row["profile"]

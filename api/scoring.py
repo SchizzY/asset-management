@@ -12,7 +12,9 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from pydantic.alias_generators import to_camel
 
 if TYPE_CHECKING:
     from schemas import AssessmentRequest
@@ -94,6 +96,14 @@ class Answers:
     @classmethod
     def from_request(cls, req: AssessmentRequest) -> Answers:
         return cls(**{f: getattr(req, f) for f in cls.__dataclass_fields__})
+
+    @classmethod
+    def from_inputs(cls, inputs: dict[str, Any]) -> Answers:
+        """From a stored assessment's `inputs` (camelCase, as accepted).
+
+        Not re-validated: today's age limits must not reject an old record.
+        """
+        return cls(**{f: inputs[to_camel(f)] for f in cls.__dataclass_fields__})
 
 
 @dataclass(frozen=True)
@@ -298,3 +308,33 @@ def score(a: Answers, as_of: date, version: Version = CURRENT) -> Result:
         age=age,
         as_of=as_of.isoformat(),
     )
+
+
+def _label(profile: str) -> str:
+    return profile.replace("_", " ")
+
+
+def explain(record: dict) -> list[str]:
+    """Plain-language reasons for a profile, from a stored to_record() alone.
+
+    Works for any known version (the record carries its own cut-offs); unknown ones are refused.
+    """
+    get_version(record["version"])
+    cutoffs = record["cutoffs"]
+    by_score = PROFILES.index(record["score_profile"])
+    low = cutoffs[by_score - 1] if by_score > 0 else None
+    high = cutoffs[by_score] if by_score < len(cutoffs) else None
+    if low is None:
+        span = f"below {high:g}"
+    elif high is None:
+        span = f"{low:g} or above"
+    else:
+        span = f"{low:g} to under {high:g}"
+    reasons = [
+        f"Capacity {record['capacity']:.2f} and tolerance {record['tolerance']:.2f} combine to "
+        f"{record['combined']:.2f}, in the {_label(record['score_profile'])} band ({span})."
+    ]
+    if record["binding_limit"]:
+        limit = record["binding_limit"]
+        reasons.append(f"Capped at {_label(limit['max_profile'])}: {limit['reason']}")
+    return reasons

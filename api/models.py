@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Integer, func
+from sqlalchemy import DateTime, Integer, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -29,3 +29,9 @@ class Assessment(Base):
     input_version: Mapped[int] = mapped_column(Integer, nullable=False)
     # The validated answers exactly as accepted (camelCase keys, as submitted).
     inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Written in the same INSERT as the answers (see migration 0002). Null only on
+    # rows stored before scoring existed, which can never be backfilled.
+    profile: Mapped[str | None] = mapped_column(Text)
+    scoring_version: Mapped[str | None] = mapped_column(Text)
+    # scoring.Result.to_record(): every number and limit behind the profile.
+    scoring: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
