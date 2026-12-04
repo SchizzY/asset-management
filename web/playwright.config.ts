@@ -26,7 +26,7 @@ export const AUTH_FILE = "e2e/.auth/user.json";
 
 // Shared with e2e/stats.spec.ts.
 export const E2E_STATS_TOKEN = "e2e-stats-token-" + "x".repeat(32);
-const MOCK_API = { API_KEY: "e2e-api-key-" + "x".repeat(32), STATS_TOKEN: E2E_STATS_TOKEN };
+export const MOCK_API = { API_KEY: "e2e-api-key-" + "x".repeat(32), STATS_TOKEN: E2E_STATS_TOKEN };
 
 export default defineConfig({
   testDir: "e2e",
@@ -48,7 +48,7 @@ export default defineConfig({
     : process.env.E2E_FULL_STACK
       ? { command: `pnpm start -p ${port}`, url: baseURL, reuseExistingServer: !process.env.CI }
       : [
-          { command: "node e2e/mock-api.mjs", port: 8199, env: MOCK_API },
+          { command: "node e2e/mock-api.mjs", port: 8199, env: { ...MOCK_API, AUTH_ISSUER: baseURL } },
           {
             command: `pnpm start -p ${port}`,
             url: baseURL,

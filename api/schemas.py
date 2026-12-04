@@ -208,6 +208,16 @@ class AssessmentResult(_Out):
     market_data: MarketDataOut
 
 
+class AssessmentListItem(_Out):
+    """One row of GET /assessments: what the account page lists. Never the answers."""
+
+    id: uuid.UUID
+    created_at: datetime
+    profile: str
+    scoring_version: str
+    recommendation_version: str
+
+
 class SummaryOut(_Out):
     """Response to GET /assessments/{id}/summary. text None: no summary to show."""
 

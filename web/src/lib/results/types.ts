@@ -69,3 +69,12 @@ export type Summary = {
   promptVersion: string | null;
   createdAt: string | null;
 };
+
+/** One row of GET /assessments (AssessmentListItem in api/schemas.py). */
+export type AssessmentListItem = {
+  id: string;
+  createdAt: string;
+  profile: Profile;
+  scoringVersion: string;
+  recommendationVersion: string;
+};

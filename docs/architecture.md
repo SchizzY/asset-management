@@ -28,6 +28,7 @@ flowchart TD
         BA["Better Auth (in-process)<br/>sessions, EdDSA tokens, /api/auth/jwks"]
         NX --- BA
         RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, plus an optional<br/>AI summary streamed in last"]
+        AP["Account page /account<br/>My assessments (server-rendered),<br/>Delete my account"]
     end
 
     NX -->|"POST /assessments<br/>X-API-Key + Bearer token"| G
@@ -40,6 +41,7 @@ flowchart TD
         RE["recommendation_v1<br/>profile → sleeve weights,<br/>one ETF per sleeve, exclusions"]
         REC["Write ONE immutable row, owned by the user<br/>personal parts locked with the user's key<br/>6 s deadline"]
         GET["GET /assessments/:id<br/>stored row + fund figures"]
+        LIST["GET /assessments<br/>own results, newest 50:<br/>id, date, profile, versions"]
         MD["Market data<br/>1y/3y return, volatility, drawdown<br/>4 s timeout, 15 min cache"]
         G --> T --> V --> S --> RE --> REC
         GET --> MD
@@ -56,6 +58,8 @@ flowchart TD
     T -.->|"public keys, cached"| BA
     RP -->|"GET + X-API-Key + Bearer token"| GET
     GET --> DB
+    AP -->|"GET + X-API-Key + Bearer token"| LIST
+    LIST --> DB
 ```
 
 Prices are fetched when a result is read, not when it is submitted: a live
@@ -272,7 +276,9 @@ The Next server is the only door the browser uses, so the limits live there
   already started streaming with a `200` when the data is fetched, so it can't
   answer `429`. It shows a "Please wait a minute" message with a Try again button
   instead. The check sits in `getAssessment`, so it counts one per page view,
-  whether the visit is a full load or an in-app navigation.
+  whether the visit is a full load or an in-app navigation. The account page's
+  "My assessments" list (`listAssessments`) counts against the same limit, one
+  per view, and says "Please wait a minute" in place of the list.
 - **Events** (`POST /api/events`): a ready-made limit of 120 a minute.
 
 All four numbers can be changed with environment variables (see the README).
@@ -337,14 +343,15 @@ logged at warning and dropped. The browser fires its events without waiting and
 never shows an error from them.
 
 `GET /stats?days=7|30` (all time without `days`) is plain `count`/`GROUP BY` SQL.
-It needs the API key, like every route, and an `X-Stats-Token` header.
+It needs the API key, like every route, and either an `X-Stats-Token` header or
+an admin token (§ 13).
 
-**Access.** One shared `STATS_TOKEN`, set to the same value for the website and the
-API. It stays separate from accounts (an admin role is a possible next step); the API
+**Access.** Admins (§ 13) get straight in. For anyone else, one shared
+`STATS_TOKEN`, set to the same value for the website and the API. Either way the API
 reads `/stats` through a session with no user set, which row-level security shows
 no assessments at all:
 
-- unset: `/stats` is a 404. The Next proxy (`web/src/proxy.ts`) checks this before
+- unset: `/stats` is a 404 for everyone but admins. The Next proxy (`web/src/proxy.ts`) checks this before
   the page renders, because a page that has started streaming can't return a 404;
 - the page asks for the token once, through a Server Action that compares it in
   constant time and keeps it in an `httpOnly`, `SameSite=Strict` cookie scoped to
@@ -383,6 +390,15 @@ reset (it would need an email service), and the sign-in page says so.
   their AI summaries; an insert for anyone else is refused. Another user's id is a
   404, the same as an id that doesn't exist. Rows from before accounts have no
   owner and can't be opened in the app.
+- **My assessments** (`/account`): `GET /assessments` lists the caller's own results,
+  newest first, at most 50: id, date, profile and the scoring and recommendation
+  versions. Row-level security does the filtering, as for a single result; the
+  query reads only those readable columns, never the locked part. Rows a single
+  GET would answer 404 for are left out: rows with no stored result, and, once a
+  customer is erased, their locked rows (an erased user gets an empty list, not a
+  410: only submitting is refused). The Next server calls it with the same token
+  and counts it against the results rate limit; if it fails, the account page says
+  so and still offers "Delete my account".
 - The AI summary's facts never include the user, and a test pins their keys.
 
 ## 12. Deleting an account (crypto-shredding)
@@ -415,3 +431,56 @@ deleting the account throws the key away (`api/crypto.py`, `personal.py`,
   `api/scripts/rotate_master_key.py` as the owner (it re-wraps `user_keys` only),
   then drop the old key. If the master key is lost, every customer's answers are
   unreadable.
+
+## 13. Admins and the /admin page
+
+**The role.** One table, `auth.admins` (`user_id` → `auth.user`, deleted with the
+account), created by `pnpm auth:migrate` (`web/src/lib/admin/schema.ts`). Better
+Auth doesn't know it exists, so none of its HTTP endpoints can read or change it.
+Better Auth's own admin plugin was left out on purpose: it adds browser-reachable
+set-role, ban and impersonate endpoints this app doesn't need. The only way to
+grant or revoke is `web/scripts/admin.mts` on the server (`pnpm admin:grant`,
+`admin:revoke`, `admin:list`, or the `docker compose run` form in the README),
+which logs in as `asset_management_auth`.
+
+**Checked on every request, server-side.** `currentAdmin` (`web/src/lib/admin/role.ts`)
+looks up the session and then the table, with no cache, so a revoke works on the
+next page load. A failed lookup counts as "not an admin".
+
+- The Next proxy (`web/src/proxy.ts`) answers 404 to `/admin` for anyone who isn't
+  an admin, signed in or not, before the page starts streaming (prefetches
+  included). The page checks again and renders the not-found page if the proxy
+  was somehow bypassed.
+- `/stats`: admins skip the token form; the proxy's 404 when `STATS_TOKEN` is unset
+  now applies to non-admins only.
+
+**How the API knows.** The API can't read `auth` (separate logins), so the Next
+server proves it. Right after `currentAdmin` succeeds it mints a 60-second token
+with Better Auth's in-process `signJWT` (server-only: it has no HTTP route), same
+signing key as customers' tokens, but audience `asset-management-admin` instead of
+`asset-management-api`. `api/auth.py`'s `current_admin` checks it like a customer token
+(EdDSA signature, issuer, expiry, `sub`) but with that audience. The audiences keep
+the two apart: a customer's token is refused as an admin's and the reverse. A
+leaked API key alone is not enough; nothing a browser can reach mints either kind.
+
+| API route | Needs |
+|---|---|
+| `GET /admin/status` | API key + admin token (403 without) |
+| `GET /stats` | API key + admin token, or API key + `X-Stats-Token`. A request that sends an `Authorization` header is judged on it alone |
+
+**What `/admin` shows** (`web/src/components/admin/admin-view.tsx`):
+
+- **Health:** website, API, database, fund prices (live or saved, with when Yahoo
+  last answered and when we last fell back) and the AI summary (on or off, when
+  the model last answered or failed, and the failure's kind, never its text). The
+  times are held in the API's memory, so they start again at each restart. Like
+  `/health`, nothing here calls Yahoo or OpenRouter.
+- **Versions:** scorer, recommender, AI summary prompt, questionnaire format.
+- **Settings:** the public address and whether the API's `AUTH_ISSUER` matches it,
+  `TRUST_PROXY`, the rate limits, the API's allowed hosts and origins, the AI model.
+  `STATS_TOKEN` (web and API) and `OPENROUTER_API_KEY` are only "Set" or "Not set".
+- **Usage:** the `/stats` view.
+
+Never shown: a secret's value, database URLs, anyone's answers, emails or other
+per-user data. The Playwright test reads every secret in `.env.local` and checks
+that none is in the page's HTML.

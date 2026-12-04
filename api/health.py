@@ -18,27 +18,40 @@ The response holds short codes only: no hosts, URLs, versions or error text.
 status is "down" (HTTP 503) only when the database is; "degraded" (200) when
 figures are coming from the snapshot or the AI summary is cooling down after a
 failure; otherwise "ok" (200). A missing AI key is a choice, not a fault.
+
+GET /admin/status is the admin page's richer view: the same checks plus versions,
+when Yahoo and the AI model last answered or failed, and non-secret settings
+(whether a key is set, never its value). It needs the API key and an admin token
+(auth.current_admin), and like /health it never calls Yahoo or OpenRouter.
 """
 
 import asyncio
 import logging
+import os
 import time
+from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 import config
 import db
 import market_data
+import recommendation
+import scoring
 import summary
+from auth import current_admin
+from schemas import INPUT_VERSION
 
 log = logging.getLogger("asset-management.health")
 
 router = APIRouter()
 
 HEALTH_CACHE_SECONDS = 2.0
+
+STARTED_AT = time.time()
 
 _lock = asyncio.Lock()
 _last_check: tuple[float, Literal["ok", "down"]] | None = None
@@ -72,13 +85,17 @@ def reset() -> None:
     _lock = asyncio.Lock()
 
 
-@router.get("/health", include_in_schema=False)
-async def health() -> JSONResponse:
-    checks = {
+async def _checks() -> dict[str, str]:
+    return {
         "database": await database_status(),
         "market_data": market_data.last_source(),
         "ai_summary": summary.status(),
     }
+
+
+@router.get("/health", include_in_schema=False)
+async def health() -> JSONResponse:
+    checks = await _checks()
     if checks["database"] == "down":
         status, code = "down", 503
     elif checks["market_data"] == "snapshot" or checks["ai_summary"] == "cooling_down":
@@ -90,3 +107,36 @@ async def health() -> JSONResponse:
         status_code=code,
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.get("/admin/status", include_in_schema=False, dependencies=[Depends(current_admin)])
+async def admin_status() -> JSONResponse:
+    """For the admin page. Times are since this API process started (in memory)."""
+    times = market_data.last_times()
+    ai = summary.last_outcomes()
+    body = {
+        "startedAt": datetime.fromtimestamp(STARTED_AT, UTC).isoformat(timespec="seconds"),
+        "checks": await _checks(),
+        "versions": {
+            "scorer": scoring.VERSION,
+            "recommender": recommendation.VERSION,
+            "summaryPrompt": summary.PROMPT_VERSION,
+            "input": INPUT_VERSION,
+        },
+        "marketData": {"lastLiveAt": times["last_live_at"], "lastFallbackAt": times["last_fallback_at"]},
+        "aiSummary": {
+            "keySet": bool(os.environ.get("OPENROUTER_API_KEY")),
+            "model": summary.MODEL,
+            "lastSuccessAt": ai["last_success_at"],
+            "lastFailureAt": ai["last_failure_at"],
+            "lastFailureKind": ai["last_failure_kind"],
+        },
+        # Yes/no for secrets; the rest are plain settings.
+        "settings": {
+            "statsTokenSet": bool(config.STATS_TOKEN),
+            "authIssuer": config.AUTH_ISSUER,
+            "allowedHosts": config.ALLOWED_HOSTS,
+            "corsOrigins": config.CORS_ORIGINS,
+        },
+    }
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})

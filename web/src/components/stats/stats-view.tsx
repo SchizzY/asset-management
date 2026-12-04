@@ -23,12 +23,12 @@ import type { Profile } from "@/lib/results/types";
 
 const percent = (v: number | null) => (v === null ? "–" : `${v}%`);
 
-export function StatsView({ stats }: { stats: Stats }) {
+export function StatsView({ stats, basePath = "/stats" }: { stats: Stats; basePath?: string }) {
   const started = stats.funnel[0]?.visits ?? 0;
   const empty = started === 0 && stats.submissions === 0 && stats.summaries.total === 0;
   return (
     <div className="pb-8">
-      <Periods days={stats.days} />
+      <Periods days={stats.days} basePath={basePath} />
       <p className="mt-6 text-lg">
         <strong className="font-medium">{stats.submissions}</strong>{" "}
         {stats.submissions === 1 ? "submission" : "submissions"} in {periodLabel(stats.days)}.
@@ -89,10 +89,10 @@ export function StatsView({ stats }: { stats: Stats }) {
   );
 }
 
-function Periods({ days }: { days: number | null }) {
+function Periods({ days, basePath }: { days: number | null; basePath: string }) {
   const options: { label: string; href: string; value: number | null }[] = [
-    ...PERIODS.map((d) => ({ label: `Last ${d} days`, href: `/stats?days=${d}`, value: d })),
-    { label: "All time", href: "/stats", value: null },
+    ...PERIODS.map((d) => ({ label: `Last ${d} days`, href: `${basePath}?days=${d}`, value: d })),
+    { label: "All time", href: basePath, value: null },
   ];
   return (
     <nav aria-label="Period" className="flex flex-wrap gap-2">
@@ -100,6 +100,8 @@ function Periods({ days }: { days: number | null }) {
         <Link
           key={o.label}
           href={o.href}
+          // Switching period keeps your place; by default a link jumps to the top.
+          scroll={false}
           aria-current={o.value === days ? "page" : undefined}
           className="border border-border px-3 py-1.5 text-sm aria-[current=page]:border-foreground aria-[current=page]:bg-foreground aria-[current=page]:text-background"
         >

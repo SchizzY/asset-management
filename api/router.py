@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
+from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,12 +16,13 @@ import scoring
 import stats
 import summary
 import vault
-from auth import current_user
+from auth import current_admin, current_user
 from db import deadline, get_session, get_unscoped_session
-from models import Assessment, AssessmentSummary
+from models import Assessment, AssessmentSummary, UserKey
 from schemas import (
     INPUT_VERSION,
     AssessmentCreated,
+    AssessmentListItem,
     AssessmentRequest,
     AssessmentResult,
     EventIn,
@@ -103,6 +105,38 @@ async def create_assessment(
         binding_limit=record["binding_limit"],
         reasons=scoring.explain(record),
     )
+
+
+# The account page lists this many; more than anyone takes in a sitting.
+LIST_LIMIT = 50
+
+
+@router.get("/assessments")
+async def list_assessments(session: AsyncSession = Depends(get_session)) -> list[AssessmentListItem]:
+    """The signed-in user's results, newest first, at most LIST_LIMIT.
+
+    Row-level security already limits the rows to the caller. Only the readable
+    columns are selected: the locked personal part is never read or opened here.
+    Left out, like GET /assessments/{id} answers 404 for them: rows with no stored
+    result, and locked rows whose key was erased (an erased user gets an empty list).
+    """
+    own_key = exists().where(UserKey.user_id == Assessment.user_id)
+    query = (
+        select(
+            Assessment.id, Assessment.created_at, Assessment.profile,
+            Assessment.scoring_version, Assessment.recommendation_version,
+        )
+        .where(
+            Assessment.scoring.is_not(None),
+            Assessment.recommendation.is_not(None),
+            or_(Assessment.personal.is_(None), own_key),
+        )
+        .order_by(Assessment.created_at.desc(), Assessment.id.desc())
+        .limit(LIST_LIMIT)
+    )
+    async with deadline():
+        rows = (await session.execute(query)).mappings().all()
+    return [AssessmentListItem.model_validate(dict(row)) for row in rows]
 
 
 NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "Assessment not found.")
@@ -270,19 +304,25 @@ async def post_event(event: EventIn) -> Response:
 # ---------- stats ----------
 
 
-def require_stats_token(x_stats_token: str = Header("")) -> None:
-    """Interim access to /stats until accounts exist (then: an admin role).
+async def require_stats_access(
+    authorization: str = Header(""), x_stats_token: str = Header("")
+) -> None:
+    """/stats is for admins (an admin token, see auth.current_admin) or, as a
+    fallback, whoever holds STATS_TOKEN. On top of the X-API-Key every route needs.
 
-    Off (404) unless STATS_TOKEN is set; a missing or wrong token is a 403. On top of
-    the X-API-Key every route needs.
+    With an Authorization header, only a valid admin token gets in (403 otherwise).
+    Without one: off (404) unless STATS_TOKEN is set; a missing or wrong token is a 403.
     """
+    if authorization:
+        await current_admin(authorization)
+        return
     if not config.STATS_TOKEN:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
     if not hmac.compare_digest(x_stats_token.encode(), config.STATS_TOKEN.encode()):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong or missing stats token.")
 
 
-@router.get("/stats", dependencies=[Depends(require_stats_token)])
+@router.get("/stats", dependencies=[Depends(require_stats_access)])
 async def get_stats(
     days: int | None = Query(None, ge=1, le=3650),
     session: AsyncSession = Depends(get_unscoped_session),

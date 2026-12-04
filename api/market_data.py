@@ -238,11 +238,20 @@ _cooldown_until = 0.0
 # "snapshot" if it failed or was skipped (cooldown), "unknown" before any attempt.
 # Cache hits don't change it.
 _last_source: Literal["live", "snapshot", "unknown"] = "unknown"
+# When Yahoo last answered, and when we last fell back to the snapshot instead
+# (ISO times, for the admin page; None since the API started).
+_last_live_at: str | None = None
+_last_fallback_at: str | None = None
 
 
 def last_source() -> Literal["live", "snapshot", "unknown"]:
     """Where figures came from on the last attempt to reach Yahoo. Never calls it."""
     return _last_source
+
+
+def last_times() -> dict[str, str | None]:
+    """When Yahoo last answered and when we last fell back, since the API started."""
+    return {"last_live_at": _last_live_at, "last_fallback_at": _last_fallback_at}
 
 
 def _download(tickers: list[str]) -> pd.DataFrame:
@@ -280,9 +289,10 @@ def _live(ticker: str, closes: pd.DataFrame, fetched_at: str) -> TickerMetrics |
 
 async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
     """(closes, None) on success, (None, reason) on timeout/exception/cooldown."""
-    global _cooldown_until, _last_source
+    global _cooldown_until, _last_source, _last_live_at, _last_fallback_at
     if time.monotonic() < _cooldown_until:
         _last_source = "snapshot"
+        _last_fallback_at = _now()
         return None, "provider_cooldown"
     loop = asyncio.get_running_loop()
     try:
@@ -290,6 +300,7 @@ async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
             loop.run_in_executor(_EXECUTOR, _download, tickers), MARKET_DATA_TIMEOUT
         )
         _last_source = "live"
+        _last_live_at = _now()
         return closes, None
     except TimeoutError:
         reason = "timeout"
@@ -298,6 +309,7 @@ async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
         reason = "error"
     _cooldown_until = time.monotonic() + MARKET_DATA_COOLDOWN
     _last_source = "snapshot"
+    _last_fallback_at = _now()
     return None, reason
 
 
@@ -357,8 +369,9 @@ async def get_metrics(tickers: list[str]) -> MarketData:
 
 def reset() -> None:
     """Clear the cache, the provider cooldown and the last source (tests)."""
-    global _cooldown_until, _last_source
+    global _cooldown_until, _last_source, _last_live_at, _last_fallback_at
     with _cache_lock:
         _cache.clear()
     _cooldown_until = 0.0
     _last_source = "unknown"
+    _last_live_at = _last_fallback_at = None

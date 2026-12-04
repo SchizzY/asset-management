@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { currentAdmin } from "@/lib/admin/role";
 import { statsToken } from "@/lib/stats/token";
 
 /** The page's Content-Security-Policy, allowing only scripts that carry `nonce`. */
@@ -17,12 +18,18 @@ function contentSecurityPolicy(nonce: string, isDev: boolean): string {
   ].join("; ");
 }
 
-export function proxy(request: NextRequest) {
-  // /stats is off unless STATS_TOKEN is set (blank counts as unset). Checked here,
-  // before the page renders, because a page that has started streaming can no
-  // longer answer with a 404.
-  if (request.nextUrl.pathname === "/stats" && !statsToken()) {
-    return new NextResponse("Not found", { status: 404 });
+const notFound = () => new NextResponse("Not found", { status: 404 });
+
+export async function proxy(request: NextRequest) {
+  // Checked here, before the page renders, because a page that has started
+  // streaming can no longer answer with a 404. The pages check again.
+  // - /admin: admins only; everyone else, signed in or not, gets a 404.
+  // - /stats: admins, or anyone when STATS_TOKEN is set (blank counts as unset);
+  //   they then type the token. Otherwise a 404.
+  const { pathname } = request.nextUrl;
+  if (pathname === "/admin" && !(await currentAdmin(request.headers))) return notFound();
+  if (pathname === "/stats" && !statsToken() && !(await currentAdmin(request.headers))) {
+    return notFound();
   }
 
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -39,8 +46,9 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Always, prefetches included, so /stats can't render when it's off.
+    // Always, prefetches included, so these can't render for someone they're off for.
     "/stats",
+    "/admin",
     {
       source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
       missing: [

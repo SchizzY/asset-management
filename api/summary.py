@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -207,6 +208,22 @@ def reject_category(problem: str) -> str:
 # ---------- the model ----------
 
 _failed_at: float | None = None
+# For the admin page: when the model last answered or failed (ISO times), and the
+# failure's kind (an exception class name, never its text). None since the API started.
+_last_success_at: str | None = None
+_last_failure: tuple[str, str] | None = None
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def last_outcomes() -> dict[str, str | None]:
+    return {
+        "last_success_at": _last_success_at,
+        "last_failure_at": _last_failure[0] if _last_failure else None,
+        "last_failure_kind": _last_failure[1] if _last_failure else None,
+    }
 
 
 def status() -> str:
@@ -224,7 +241,7 @@ def _cooling_down() -> bool:
 
 async def generate(given: dict[str, Any]) -> str | None:
     """The model's summary, or None if it's unavailable (never raises)."""
-    global _failed_at
+    global _failed_at, _last_success_at, _last_failure
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return None
@@ -246,6 +263,8 @@ async def generate(given: dict[str, Any]) -> str | None:
         text = res.json()["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
         _failed_at = time.monotonic()
+        _last_failure = (_now(), type(e).__name__)
         log.warning("summary model unavailable (%s)", type(e).__name__)
         return None
+    _last_success_at = _now()
     return " ".join(str(text or "").split())  # one paragraph, no stray whitespace

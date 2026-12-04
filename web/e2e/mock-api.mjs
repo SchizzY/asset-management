@@ -38,6 +38,28 @@ const EMPTY = {
   summaries: { total: 0, shown: 0, rejected: 0, unavailable: 0, shownPct: null, rejectedPct: null, unavailablePct: null },
 };
 
+// What GET /admin/status answers (api/health.py).
+const ADMIN_STATUS = {
+  startedAt: "2026-12-04T10:00:00+00:00",
+  checks: { database: "ok", market_data: "snapshot", ai_summary: "not_configured" },
+  versions: { scorer: "scoring_v2", recommender: "recommendation_v1", summaryPrompt: "summary_v2", input: 1 },
+  marketData: { lastLiveAt: null, lastFallbackAt: "2026-12-04T11:00:00+00:00" },
+  aiSummary: { keySet: false, model: "anthropic/claude-haiku-5.5", lastSuccessAt: null, lastFailureAt: null, lastFailureKind: null },
+  settings: { statsTokenSet: true, authIssuer: "http://localhost:3000", allowedHosts: ["127.0.0.1"], corsOrigins: [] },
+};
+
+/** True for a bearer token made out to the admin audience. The mock can't check
+ * the signature (the real API does); this checks the web sends the right kind. */
+const isAdminToken = (authorization) => {
+  const [scheme, token] = (authorization ?? "").split(" ");
+  if (scheme !== "Bearer" || !token) return false;
+  try {
+    return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).aud === "asset-management-admin";
+  } catch {
+    return false;
+  }
+};
+
 const send = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(body === undefined ? "" : JSON.stringify(body));
@@ -54,8 +76,19 @@ createServer((req, res) => {
     // Erasing a customer: the web server must send their token.
     return send(res, req.headers.authorization?.startsWith("Bearer ey") ? 204 : 401);
   }
+  if (req.method === "GET" && url.pathname === "/assessments") {
+    // The account page's list: a new customer has none (the full-stack run fills one).
+    return send(res, req.headers.authorization?.startsWith("Bearer ey") ? 200 : 401, []);
+  }
+  if (req.method === "GET" && url.pathname === "/admin/status") {
+    if (!isAdminToken(req.headers.authorization)) return send(res, 403, { detail: "Admins only." });
+    return send(res, 200, { ...ADMIN_STATUS, settings: { ...ADMIN_STATUS.settings, authIssuer: process.env.AUTH_ISSUER ?? "" } });
+  }
   if (req.method === "GET" && url.pathname === "/stats") {
-    if (req.headers["x-stats-token"] !== STATS_TOKEN) return send(res, 403, { detail: "token" });
+    const admin = req.headers.authorization !== undefined;
+    if (admin ? !isAdminToken(req.headers.authorization) : req.headers["x-stats-token"] !== STATS_TOKEN) {
+      return send(res, 403, { detail: "token" });
+    }
     const days = url.searchParams.get("days");
     if (days === "30") return send(res, 500, { detail: "boom" }); // the error state
     return send(res, 200, days === "7" ? EMPTY : STATS); // 7: the empty state
