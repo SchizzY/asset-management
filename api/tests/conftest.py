@@ -7,6 +7,11 @@ os.environ["API_KEY"] = API_KEY
 os.environ["CORS_ORIGINS"] = ORIGIN
 # Unit tests never connect; the engine is lazy. Real-DB tests live in test_db.py.
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://unit:unit@127.0.0.1:1/unit"
+# Token checks: test_auth.py serves its own keys instead of fetching these.
+ISSUER = "http://localhost:3000"
+os.environ["AUTH_JWKS_URL"] = "http://127.0.0.1:1/api/auth/jwks"
+os.environ["AUTH_ISSUER"] = ISSUER
+os.environ["AUTH_AUDIENCE"] = "asset-management-api"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

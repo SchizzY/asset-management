@@ -54,3 +54,19 @@ DB_REQUEST_TIMEOUT = float(os.environ.get("DB_REQUEST_TIMEOUT", 6))
 STATS_TOKEN = os.environ.get("STATS_TOKEN", "").strip()
 if STATS_TOKEN and len(STATS_TOKEN) < 32:
     raise RuntimeError("STATS_TOKEN, when set, must be a random string of at least 32 characters.")
+
+# Signed-in users (see auth.py). The Next server sends a 15-minute token signed by
+# Better Auth; we check it against Better Auth's public keys. Required: without them
+# no request can say who it's for, so the API refuses to start.
+# - AUTH_JWKS_URL: where to fetch the keys, e.g. http://web:3000/api/auth/jwks
+#   (an internal address is fine).
+# - AUTH_ISSUER: must equal the web app's BETTER_AUTH_URL (its public origin).
+# - AUTH_AUDIENCE: fixed by the web app's token settings.
+AUTH_JWKS_URL = os.environ.get("AUTH_JWKS_URL", "").strip()
+AUTH_ISSUER = os.environ.get("AUTH_ISSUER", "").strip().rstrip("/")
+AUTH_AUDIENCE = os.environ.get("AUTH_AUDIENCE", "asset-management-api").strip()
+if not AUTH_JWKS_URL.startswith(("http://", "https://")) or not AUTH_ISSUER:
+    raise RuntimeError(
+        "AUTH_JWKS_URL (the web app's /api/auth/jwks) and AUTH_ISSUER (its BETTER_AUTH_URL) "
+        "must be set."
+    )
