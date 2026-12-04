@@ -17,7 +17,8 @@ config = context.config
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep loggers that already exist (the app's, when Alembic runs in-process).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
@@ -28,9 +29,11 @@ from models import Base  # noqa: E402
 target_metadata = Base.metadata
 
 load_dotenv(".env")
-_url = os.environ.get("DATABASE_URL", "")
+# Migrations run as the table owner; the API itself logs in as a role that can only
+# read and insert (scripts/create_app_role.sql). One URL for both still works locally.
+_url = os.environ.get("MIGRATIONS_DATABASE_URL") or os.environ.get("DATABASE_URL", "")
 if not _url:
-    raise RuntimeError("DATABASE_URL must be set (api/.env).")
+    raise RuntimeError("MIGRATIONS_DATABASE_URL or DATABASE_URL must be set (api/.env).")
 config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))
 
 # other values from the config, defined by the needs of env.py,

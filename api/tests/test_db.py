@@ -21,7 +21,9 @@ from conftest import API_KEY
 from db import get_session
 from main import app
 
-URL = dotenv_values(Path(__file__).resolve().parent.parent / ".env").get("DATABASE_URL")
+ENV = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
+URL = ENV.get("DATABASE_URL")  # what the API logs in as
+OWNER_URL = ENV.get("MIGRATIONS_DATABASE_URL") or URL  # owns the table
 
 
 def _unreachable() -> str | None:
@@ -60,12 +62,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
-async def _in_rolled_back_transaction(work):
+async def _in_rolled_back_transaction(work, url=None):
     """Run `work(conn)` inside one transaction that is always rolled back.
 
     The table is immutable, so a committed test row could never be removed.
     """
-    engine = create_async_engine(URL)
+    engine = create_async_engine(url or URL)
     try:
         async with engine.connect() as conn:
             outer = await conn.begin()
@@ -86,14 +88,18 @@ async def _try(conn, statement, params=None) -> str:
         return str(e.orig)
 
 
-async def _insert_then(statement: str) -> str:
-    """Insert a scored row, then try `statement` on it."""
+async def _insert_then(statement: str, url: str | None = None) -> str:
+    """Insert a scored row, then try `statement` on it (as the owner unless told otherwise).
+
+    The triggers are tested as the owner: they must hold even for the role that could
+    otherwise change anything.
+    """
 
     async def work(conn):
         row_id = (await conn.execute(INSERT_SCORED)).scalar_one()
         return await _try(conn, statement, {"id": row_id})
 
-    return await _in_rolled_back_transaction(work)
+    return await _in_rolled_back_transaction(work, url or OWNER_URL)
 
 
 async def _count() -> int:
@@ -297,3 +303,32 @@ def test_new_rows_must_carry_a_consistent_portfolio(columns, values) -> None:
 
     err = run(_in_rolled_back_transaction(work))
     assert "assessments_with_recommendation" in err
+
+
+def test_models_match_the_migrations(monkeypatch) -> None:
+    # Autogenerate would want to change nothing: models.py and the migrated schema agree.
+    from alembic import command
+    from alembic.config import Config
+
+    monkeypatch.setenv("MIGRATIONS_DATABASE_URL", OWNER_URL)
+    command.check(Config(str(Path(__file__).resolve().parent.parent / "alembic.ini")))
+
+
+_SEPARATE_APP_ROLE = OWNER_URL != URL
+
+
+@pytest.mark.skipif(not _SEPARATE_APP_ROLE, reason="API logs in as the owner (single DATABASE_URL)")
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE assessments SET input_version = 2 WHERE id = :id",
+        "DELETE FROM assessments WHERE id = :id",
+        "TRUNCATE assessments",
+        "ALTER TABLE assessments DISABLE TRIGGER USER",
+        "DROP TABLE assessments",
+    ],
+)
+def test_api_login_can_only_read_and_insert(statement) -> None:
+    # Without owner rights the API can't even reach the triggers, let alone switch them off.
+    err = run(_insert_then(statement, url=URL))
+    assert "permission denied" in err or "must be owner" in err, err

@@ -23,7 +23,7 @@ class Assessment(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
     # Version of the questionnaire payload shape, so old records stay readable.
     input_version: Mapped[int] = mapped_column(Integer, nullable=False)
