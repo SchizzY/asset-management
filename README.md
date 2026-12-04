@@ -50,6 +50,15 @@ pnpm install && pnpm dev
 
 Open http://localhost:3000, answer the questionnaire, and you land on your result.
 
+**Health checks** (no key needed; short status codes only, never hosts or errors):
+
+```sh
+curl -s localhost:8001/health      # API: 200 ok/degraded, 503 when the database is down
+curl -s localhost:3000/api/health  # web: 200 while it serves, plus whether the API answers
+```
+
+See [architecture § 7](docs/architecture.md#7-health-checks) for the fields.
+
 **Tests:**
 
 ```sh

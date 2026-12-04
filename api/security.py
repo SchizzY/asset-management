@@ -10,6 +10,8 @@ Rejects (status):
 
 Every request needs the shared X-API-Key, which only the Next.js server holds,
 so plain calls from curl, scripts or a browser are refused before any route runs.
+The one exception is GET /health (PUBLIC_PATHS), for Docker and monitoring: it
+skips only the key check, and returns short status codes, never data.
 """
 
 import hmac
@@ -20,6 +22,9 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BODY_METHODS = {"POST", "PUT", "PATCH"}
+# Exact paths readable without the key, by GET only. Keep this to endpoints that
+# return nothing but status codes.
+PUBLIC_PATHS = {"/health"}
 
 log = logging.getLogger("asset-management.security")
 
@@ -94,6 +99,9 @@ class HeaderGuardMiddleware:
         origin = headers.get("origin")
         if origin is not None and origin not in self.allowed_origins:
             return 403, "Origin not allowed."
+
+        if method == "GET" and scope["path"] in PUBLIC_PATHS:
+            return None
 
         # Constant-time compare so the key can't be guessed byte by byte from timing.
         supplied = headers.get("x-api-key", "").encode()

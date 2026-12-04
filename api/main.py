@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import config
 from db import engine
+from health import router as health_router
 from router import router
 from schemas import AssessmentRequest
 from security import HeaderGuardMiddleware
@@ -34,6 +35,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Asset Management API", lifespan=lifespan)
 app.include_router(router)
+app.include_router(health_router)
 
 
 # Field names (camelCase aliases) the API knows. Anything else in an error location
