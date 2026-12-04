@@ -42,6 +42,9 @@ export const authOptions = {
     options: "-c search_path=auth",
     max: 5,
   }),
+  // The API token is only ever minted in-process (auth.api.getToken, which skips the
+  // HTTP router), so the browser can't fetch one from /api/auth/token.
+  disabledPaths: ["/token"],
   advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
   rateLimit: {
     customRules: {
