@@ -1,6 +1,9 @@
 # Accounts design (CAP-22)
 
-Status: **design only, for decision.** Nothing here is built yet.
+Status: **approved 2026-12-04 and built** (CAP-22 and CAP-27, with every
+recommendation in sections 8 and 10.9 accepted). The design is kept as written;
+[architecture.md](architecture.md) sections 11 and 12 describe what was built,
+including the small differences.
 
 Goal: a customer signs in and can only ever see their own assessments, and
 the database itself enforces that, not just our code.

@@ -2,7 +2,9 @@
 
 How a risk-profile assessment flows through Asset Management. GitHub renders these
 diagrams natively. Scoring is described in [scoring_v2.md](scoring_v2.md) (and
-[scoring.md](scoring.md) for v1), the portfolio in [recommendation.md](recommendation.md).
+[scoring.md](scoring.md) for v1), the portfolio in [recommendation.md](recommendation.md),
+and accounts and erasure in [accounts-design.md](accounts-design.md) (sections 11
+and 12 below summarise what was built).
 
 ## 1. End-to-end flow
 
@@ -12,28 +14,34 @@ flowchart TD
         A["Part A: Capacity<br/>age, horizon, amounts, emergency fund,<br/>income, share of net worth, withdrawals"]
         B["Part B: Tolerance<br/>goal, reaction to 20% drop, max loss,<br/>portfolio A/B/C, experience"]
         C["Part C: Constraints<br/>base currency, exclusions, optional notes"]
-        D["Review and confirm<br/>(double-click guard, one submit in flight)"]
+        D["Review and confirm<br/>(double-click guard, one submit in flight)<br/>signed out: 'Sign in to see your result',<br/>draft kept"]
         A --> B --> C --> D
     end
+
+    D -.->|"signed out"| SI["/sign-in, /sign-up<br/>Better Auth (email + password)<br/>HttpOnly session cookie"]
+    SI -.->|"back to review"| D
 
     D -->|"POST /api/assessments<br/>(same origin)"| NX
 
     subgraph NS["Next.js server"]
-        NX["Route handler: check Origin, JSON,<br/>read body capped at 16 KB,<br/>add secret X-API-Key"]
+        NX["Route handler: check Origin, session (401),<br/>rate limit per user, JSON, body ≤ 16 KB,<br/>add X-API-Key + 15-min signed token"]
+        BA["Better Auth (in-process)<br/>sessions, EdDSA tokens, /api/auth/jwks"]
+        NX --- BA
         RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, plus an optional<br/>AI summary streamed in last"]
     end
 
-    NX -->|"POST /assessments + X-API-Key"| G
+    NX -->|"POST /assessments<br/>X-API-Key + Bearer token"| G
 
     subgraph BE["Backend: FastAPI"]
         G["Header guard<br/>host, key, origin, content type,<br/>body read and size-checked (413)"]
+        T["Token check (auth.py)<br/>EdDSA via JWKS, issuer, audience,<br/>expiry → user id, else 401"]
         V["Strict Pydantic validation<br/>(422 logs field names only)"]
         S["scoring_v2<br/>capacity C, tolerance T<br/>S = min(C,T) + ¼·|C − T|<br/>bands + hard limits → profile"]
         RE["recommendation_v1<br/>profile → sleeve weights,<br/>one ETF per sleeve, exclusions"]
-        REC["Write ONE immutable row<br/>answers + scoring + portfolio<br/>6 s deadline"]
+        REC["Write ONE immutable row, owned by the user<br/>personal parts locked with the user's key<br/>6 s deadline"]
         GET["GET /assessments/:id<br/>stored row + fund figures"]
         MD["Market data<br/>1y/3y return, volatility, drawdown<br/>4 s timeout, 15 min cache"]
-        G --> V --> S --> RE --> REC
+        G --> T --> V --> S --> RE --> REC
         GET --> MD
     end
 
@@ -43,8 +51,10 @@ flowchart TD
     YF{{"yfinance 1.7.0"}} -->|"live"| MD
     SN[("snapshot.json")] -->|"per-ticker fallback"| MD
 
-    REC --> DB[("Postgres<br/>API login: SELECT + INSERT only<br/>triggers block UPDATE/DELETE/TRUNCATE")]
-    RP -->|"GET + X-API-Key"| GET
+    REC --> DB[("Postgres<br/>API login: SELECT + INSERT only<br/>row-level security: own rows only<br/>triggers block UPDATE/DELETE/TRUNCATE")]
+    BA --> ADB[("Postgres auth schema<br/>login asset_management_auth")]
+    T -.->|"public keys, cached"| BA
+    RP -->|"GET + X-API-Key + Bearer token"| GET
     GET --> DB
 ```
 
@@ -65,20 +75,28 @@ sequenceDiagram
     participant Y as yfinance / snapshot
 
     C->>UI: Fill in 3 parts (draft saved in browser)
+    opt signed out
+        C->>UI: "Sign in to see your result"
+        UI->>NX: sign in / sign up (Better Auth), back to review, draft intact
+    end
     C->>UI: Confirm on review screen
-    UI->>NX: POST /api/assessments
-    NX->>NX: Origin, content type, 16 KB cap
-    NX->>API: POST /assessments + X-API-Key
-    API->>API: Header guard, strict validation
+    UI->>NX: POST /api/assessments (session cookie)
+    NX->>NX: Origin, session (else 401), per-user limit, content type, 16 KB cap
+    NX->>NX: Better Auth signs a 15-minute token (sub = user id, nothing else)
+    NX->>API: POST /assessments + X-API-Key + Bearer token
+    API->>API: Header guard, token check, strict validation
     API->>API: Score (scoring_v2), then recommend (recommendation_v1)
-    API->>DB: INSERT one row (never updated)
+    API->>DB: every transaction: set app.user_id (row-level security)
+    API->>DB: the user's data key (created on first submit)
+    API->>DB: INSERT one row: readable parts + locked personal part + seal
     DB-->>API: assessment id
     API-->>NX: 201 + id, profile, reasons
     NX-->>UI: 201
     UI->>C: Navigate to /assessments/:id
     UI->>NX: GET page
-    NX->>API: GET /assessments/:id + X-API-Key
-    API->>DB: SELECT row
+    NX->>API: GET /assessments/:id + X-API-Key + Bearer token
+    API->>DB: SELECT row (another user's id: 0 rows → 404)
+    API->>API: open the personal part with the user's key
     API->>Y: Figures for the chosen ETFs (4 s, cached 15 min)
     Y-->>API: live, or snapshot per ticker
     API-->>NX: profile, reasons, binding limit, portfolio, figures + source
@@ -99,7 +117,7 @@ sequenceDiagram
     alt already written
         DB-->>API: text, model, prompt version
     else first time
-        API->>API: facts from the stored result (no free-text notes)
+        API->>API: facts from the stored result (no notes, amounts,<br/>age, exclusions or user details)
         API->>OR: system prompt + facts (25 s limit)
         OR-->>API: 3 sentences
         API->>API: check: every number and ticker is in the facts,<br/>no buy/sell or forecast wording, length
@@ -147,24 +165,37 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    R["assessments row<br/>(one INSERT, never changed)"]
-    R --> I["Inputs<br/>answers as submitted, input_version,<br/>created_at"]
-    R --> W["scoring (scoring_version)<br/>points per answer, C, T, S, band,<br/>every limit that fired, binding limit,<br/>profile"]
-    R --> O["recommendation (recommendation_version)<br/>targets variant, one line per sleeve:<br/>ETF, weight, amounts, notes,<br/>crypto moved and why, inputs used"]
+    R["assessments row<br/>(one INSERT, never changed)<br/>user_id, created_at, input_version"]
+    R --> P["personal (locked, AES-256-GCM, user's key)<br/>answers as submitted, age, points per answer,<br/>amounts per line, exclusion codes"]
+    R --> W["scoring (scoring_version), readable<br/>C, T, S, band, cut-offs, every limit<br/>that fired, binding limit, profile"]
+    R --> O["recommendation (recommendation_version), readable<br/>targets variant, one line per sleeve:<br/>ETF, weight, notes; currency, limits used"]
+    R --> H["sealed_sha256<br/>over the row as written"]
     R -.-> D["Not stored: market figures<br/>fetched on read, shown with<br/>source + date"]
 ```
 
+`inputs` is `{}` on new rows: the answers exist only inside `personal`
+(`api/personal.py` lists every field). With the user's key the API merges the two
+back, so the stored record still equals a fresh `to_record()`.
+
 Database checks (added `NOT VALID`, so they bind new rows only) require every
-new row to carry a profile matching its scoring record and a portfolio matching
-its profile. Re-running the same scorer version on the stored inputs gives the
-stored profile; tests check this for both scoring and recommendation.
+new row to carry a profile matching its scoring record, a portfolio matching
+its profile, an owner (`assessments_owned`) and its answers locked, not in plain
+text (`assessments_personal_locked`). Re-running the same scorer version on the
+stored inputs (opened with the key) gives the stored profile; tests check this for
+both scoring and recommendation.
 
 ## 6. Who can change what
 
-- The **API** logs in as `asset_management_app`: `SELECT` and `INSERT` on its tables,
-  nothing else (`api/scripts/create_app_role.sql`; later tables get the same
-  rights through default privileges).
-- **Migrations** run as the table owner (`MIGRATIONS_DATABASE_URL`).
+| Login | Used by | Can |
+|---|---|---|
+| `asset-management` (owner) | migrations (`MIGRATIONS_DATABASE_URL`), `scripts/rotate_master_key.py` | everything except what the triggers refuse; bypasses row-level security, so the API refuses to run as it |
+| `asset_management_app` | the API (`DATABASE_URL`) | `SELECT` and `INSERT` on its tables, `DELETE` on `user_keys` only, all limited by row-level security to the signed-in user's rows; no rights on `auth` |
+| `asset_management_auth` | Better Auth in the Next server (`AUTH_DATABASE_URL`) | owns the `auth` schema (users, sessions, credentials, signing keys); no rights on `public` |
+
+- The **API** logs in as `asset_management_app` (`api/scripts/create_app_role.sql`; later
+  tables get `SELECT` and `INSERT` through default privileges). It **refuses** a
+  login that row-level security doesn't apply to (the owner, a superuser or a
+  `BYPASSRLS` role): at startup, and on every new pooled connection (`api/db.py`).
 - Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments, their
   AI summaries or events: triggers reject them.
 - The browser never sees the API key; it only talks to the Next server, which
@@ -259,8 +290,14 @@ there. So:
   allowance has only the per-minute limits, 10 times larger
   (`RATE_LIMIT_SHARED_MULTIPLIER`), and no daily cap. The server logs a warning
   the first time it falls back to it.
-- Once accounts exist, a signed-in user can be counted by their id instead
-  (`clientKey(headers, { userId })`).
+- A signed-in user is counted by their user id instead, wherever they connect
+  from: submitting and opening results always are, since both need sign-in.
+- Better Auth's own limit on sign-in and sign-up (3 tries per 10 s) follows the
+  same rule. It reads the address from a header only the auth route sets
+  (`web/src/lib/server/client-ip.ts`): the trusted address with `TRUST_PROXY=1`,
+  otherwise none, and then everyone shares one allowance, 10 times larger. By
+  default it would read `X-Forwarded-For`, which a client can set to a new
+  address for every guess.
 
 Counters live in one process and reset when it restarts. That's enough for one
 server and about 50 users. Running several copies would need a shared store,
@@ -270,9 +307,12 @@ such as Redis or Postgres.
 
 An `events` table (migration 0005) records what happened, so `/stats` can show how
 far people get and where things fail. It holds **codes only**: a type, an optional
-assessment id and visit id, and a small `data` object (a profile, a limit code, a
-part letter, an HTTP status, a summary reject category, a market data source).
-Never answers, notes or anything about a person. The database enforces an allow-list
+visit id, and a small `data` object (a profile, a limit code, a part letter, an HTTP
+status, a summary reject category, a market data source). Never answers, notes, a
+user id, an email or anything about a person. Since accounts, no assessment id
+either: it would tie an event back to a customer (the column stays, unwritten; a
+test pins this). Events have no row-level security and survive account deletion,
+so `/stats` keeps counting deleted customers' submissions. The database enforces an allow-list
 of types and a 256-byte cap on `data`; there is no foreign key, so an event never
 blocks the record it describes.
 
@@ -296,8 +336,10 @@ never shows an error from them.
 `GET /stats?days=7|30` (all time without `days`) is plain `count`/`GROUP BY` SQL.
 It needs the API key, like every route, and an `X-Stats-Token` header.
 
-**Access (interim, until accounts exist; then an admin role).** One shared
-`STATS_TOKEN`, set to the same value for the website and the API:
+**Access.** One shared `STATS_TOKEN`, set to the same value for the website and the
+API. It stays separate from accounts (an admin role is a possible next step); the API
+reads `/stats` through a session with no user set, which row-level security shows
+no assessments at all:
 
 - unset: `/stats` is a 404. The Next proxy (`web/src/proxy.ts`) checks this before
   the page renders, because a page that has started streaming can't return a 404;
@@ -307,3 +349,62 @@ It needs the API key, like every route, and an `X-Stats-Token` header.
   the token out of URLs, history, logs and page scripts. A query-string token would
   leak into all of those, and Basic auth can't be signed out of;
 - the Next server, not the cookie, sends the token to the API, which checks it again.
+
+## 11. Accounts
+
+Customers sign up with email and password through **Better Auth 1.7.29**, which runs
+inside the Next server (`web/src/lib/auth.ts`, `auth-options.ts`). No display name is
+asked for, so the email is the only personal detail it keeps. There is no password
+reset (it would need an email service), and the sign-in page says so.
+
+- **Sessions:** an `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production),
+  7 days, checked against `auth.session` on every use (no cookie cache), so signing
+  out takes effect at once.
+- **Gating:** anyone can fill in the questionnaire. Submitting needs a session (the
+  route answers 401; the review button reads "Sign in to see your result" and comes
+  back with the draft intact). A result page sends a signed-out visitor to
+  `/sign-in?next=…`; `next` must be a path on this site.
+- **The API learns who the user is from a token, not a header we trust.** For each
+  call the Next server asks Better Auth for a 15-minute EdDSA token carrying only
+  `sub`, `iss`, `aud` (`asset-management-api`), `iat` and `exp`, and sends it as
+  `Authorization: Bearer` next to the API key. `api/auth.py` checks the signature
+  against `/api/auth/jwks` (fetched on first use, cached, one refetch on an unknown
+  key id), the issuer, the audience and the expiry, with the algorithm fixed to
+  EdDSA. A leaked API key alone can't impersonate anyone. Tokens never reach the
+  browser.
+- **Row-level security** (migration 0006): `api/db.py` sets `app.user_id` at the
+  start of every transaction (`after_begin`; local to the transaction, so a pooled
+  connection never carries it to the next request). The policies show the API
+  login only rows whose `user_id` matches, for assessments and, through a join,
+  their AI summaries; an insert for anyone else is refused. Another user's id is a
+  404, the same as an id that doesn't exist. Rows from before accounts have no
+  owner and can't be opened in the app.
+- The AI summary's facts never include the user, and a test pins their keys.
+
+## 12. Deleting an account (crypto-shredding)
+
+An assessment is permanent, yet a customer may ask us to delete their data. Both
+hold because each customer's personal answers are **locked with their own key**, and
+deleting the account throws the key away (`api/crypto.py`, `personal.py`,
+`vault.py`; migration 0007).
+
+- `DATA_MASTER_KEY` (API only, never in the database) wraps a random 32-byte data
+  key per customer, stored in `user_keys`. Each row's personal part is AES-256-GCM
+  with that key, bound to the row id and user id, so it can't be moved to another
+  row. The database never sees a key or a plain answer.
+- **Delete my account** (`/account`): the customer re-enters their password. Better
+  Auth's `beforeDelete` calls `DELETE /me/data-key` with their token, and only if
+  that succeeds deletes the login, its sessions and its credentials.
+- After that, their rows are unchanged (`sealed_sha256` still matches) but the
+  answers, age and amounts are unreadable to everyone, including the owner and
+  anyone holding a database copy. The profile, scores, limits and funds stay
+  readable for audit and statistics, with nothing left linking them to a person.
+  Their results are a 404; the AI summary rows and the events stay.
+- **Backups:** a backup from before the deletion still holds the wrapped key, which
+  the master key opens. Deletion is complete when those backups expire, so keep
+  database backups no longer than **30 days**, as the account page states.
+- **Rotating the master key:** set the new key with `DATA_MASTER_KEY_VERSION=<n+1>`
+  and keep the old one as `DATA_MASTER_KEY_V<n>`, restart, run
+  `api/scripts/rotate_master_key.py` as the owner (it re-wraps `user_keys` only),
+  then drop the old key. If the master key is lost, every customer's answers are
+  unreadable.
