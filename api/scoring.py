@@ -1,14 +1,15 @@
-"""Risk-profile scoring, version scoring_v1.
+"""Risk-profile scoring. New assessments use scoring_v2; scoring_v1 is kept unchanged.
 
-Pure and deterministic: the same answers and date always give the same result.
-The design and how the numbers were chosen is in docs/scoring.md. Any change to
-a weight, point value, cut-off or limit is a new version, never an edit of v1,
+Pure and deterministic: the same answers, date and version always give the same result.
+Designs: docs/scoring.md (v1) and docs/scoring_v2.md (v2). Any change to a weight,
+point value, cut-off or limit is a new version, never an edit of an existing one,
 because stored assessments record which version produced them.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING
@@ -16,13 +17,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from schemas import AssessmentRequest
 
-VERSION = "scoring_v1"
-
 PROFILES = ("conservative", "moderately_conservative", "balanced", "growth", "aggressive")
 CONSERVATIVE, MODERATELY_CONSERVATIVE, BALANCED, GROWTH, AGGRESSIVE = range(5)
-
-# Lower edge of each profile above Conservative, on the combined 0-100 score.
-CUTOFFS = (28.0, 59.0, 84.0, 92.0)
 
 # Points per answer, 0 = safest, 1 = riskiest. Spacing reflects the real gap between options.
 POINTS: dict[str, dict[str, float]] = {
@@ -71,10 +67,6 @@ TOLERANCE_WEIGHTS = {
     "primary_goal": 15,
     "experience": 10,
 }
-
-# Capacity is a weighted power mean with this exponent: below 1, one weak answer
-# pulls the score down more than a plain average would.
-CAPACITY_POWER = 0.5
 
 # How far the combined score moves from the weaker section towards the stronger one.
 GAP_SHARE = 0.25
@@ -177,14 +169,6 @@ def tolerance_breakdown(a: Answers) -> tuple[Contribution, ...]:
     )
 
 
-def capacity_score(a: Answers, age: int) -> float:
-    return 100 * _weighted_power_mean(list(capacity_breakdown(a, age)), CAPACITY_POWER)
-
-
-def tolerance_score(a: Answers) -> float:
-    return 100 * _weighted_power_mean(list(tolerance_breakdown(a)), 1)
-
-
 def combine(capacity: float, tolerance: float) -> float:
     """Combined score as stored and shown, rounded to 2 dp. Banding uses this exact value,
     so a customer shown 92.00 is always in the band that starts at 92."""
@@ -192,13 +176,11 @@ def combine(capacity: float, tolerance: float) -> float:
     return round(low + GAP_SHARE * (high - low), 2)
 
 
-def band(combined: float) -> int:
-    return sum(combined >= c for c in CUTOFFS)
+FiredLimit = tuple[int, str, str]  # (profile index it caps at, code, reason)
 
 
-def limits_for(a: Answers) -> tuple[Limit, ...]:
-    """Hard limits that fired, strictest first. Each caps the profile; none can raise it."""
-    fired: list[tuple[int, str, str]] = []
+def _limits_v1(a: Answers) -> list[FiredLimit]:
+    fired: list[FiredLimit] = []
     if a.horizon == "lt_2y":
         fired.append((CONSERVATIVE, "short_horizon", "Money is needed within 2 years."))
     if a.max_loss == "0":
@@ -211,23 +193,98 @@ def limits_for(a: Answers) -> tuple[Limit, ...]:
         fired.append(
             (GROWTH, "not_buying_dips", "Aggressive requires buying more after a 20% fall.")
         )
-    fired.sort(key=lambda f: f[0])
+    return fired
+
+
+def _limits_v2(a: Answers) -> list[FiredLimit]:
+    # Ladders signed off in docs/scoring_v2.md: each answer caps the profile one step
+    # above what that answer alone would support.
+    rules: list[tuple[bool, int, str, str]] = [
+        (a.horizon == "lt_2y", CONSERVATIVE, "short_horizon",
+         "Money is needed within 2 years."),
+        (a.max_loss == "0", CONSERVATIVE, "no_loss", "Can't accept any loss in a year."),
+        (a.drawdown_reaction == "sell_all", MODERATELY_CONSERVATIVE, "sells_all",
+         "Would sell everything after a 20% fall."),
+        (a.max_loss == "-5", MODERATELY_CONSERVATIVE, "loss_up_to_5",
+         "Accepts at most a 5% loss in a year."),
+        (a.portfolio_preference == "A", MODERATELY_CONSERVATIVE, "prefers_portfolio_a",
+         "Chose sample portfolio A, the lowest-risk option."),
+        (a.horizon == "2_5y", BALANCED, "medium_horizon", "Money is needed within 2 to 5 years."),
+        (a.withdrawal_expected == "yes", BALANCED, "withdrawal_soon",
+         "Expects to withdraw more than 25% within 3 years."),
+        (a.emergency_fund == "none", BALANCED, "no_emergency_fund", "Has no emergency fund."),
+        (a.max_loss == "-15", BALANCED, "loss_up_to_15", "Accepts at most a 15% loss in a year."),
+        (a.drawdown_reaction == "sell_some", GROWTH, "sells_some",
+         "Would sell some investments after a 20% fall."),
+        (a.experience == "none", GROWTH, "no_experience", "Has no investment experience."),
+        (a.liquid_net_worth_share == "gt_50", GROWTH, "concentrated",
+         "More than half of liquid net worth would be in this investment."),
+        (a.portfolio_preference == "B", GROWTH, "prefers_portfolio_b",
+         "Chose sample portfolio B, the middle option."),
+    ]
+    return [(cap, code, reason) for fires, cap, code, reason in rules if fires]
+
+
+@dataclass(frozen=True)
+class Version:
+    name: str
+    # Lower edge of each profile above Conservative, on the combined 0-100 score.
+    cutoffs: tuple[float, ...]
+    # Capacity is a weighted power mean with this exponent: below 1, one weak answer
+    # pulls the score down more than a plain average would.
+    capacity_power: float
+    fired_limits: Callable[[Answers], list[FiredLimit]]
+
+
+V1 = Version("scoring_v1", (28.0, 59.0, 84.0, 92.0), 0.5, _limits_v1)
+# v2 cut-offs: 15/35/65/85th percentiles of the score for consistent customers
+# (api/scripts/scoring_v2/calibrate_cutoffs.py), so before limits the profiles split 15/20/30/20/15.
+V2 = Version("scoring_v2", (22.58, 36.66, 57.27, 74.38), 1.0, _limits_v2)
+
+VERSIONS = {v.name: v for v in (V1, V2)}
+CURRENT = V2
+VERSION = CURRENT.name
+
+
+def get_version(name: str) -> Version:
+    """The scorer that produced a stored record. Unknown versions are refused, never guessed."""
+    try:
+        return VERSIONS[name]
+    except KeyError:
+        raise ValueError(f"unknown scoring version: {name!r}") from None
+
+
+def capacity_score(a: Answers, age: int, version: Version = CURRENT) -> float:
+    return 100 * _weighted_power_mean(list(capacity_breakdown(a, age)), version.capacity_power)
+
+
+def tolerance_score(a: Answers) -> float:
+    return 100 * _weighted_power_mean(list(tolerance_breakdown(a)), 1)
+
+
+def band(combined: float, version: Version = CURRENT) -> int:
+    return sum(combined >= c for c in version.cutoffs)
+
+
+def limits_for(a: Answers, version: Version = CURRENT) -> tuple[Limit, ...]:
+    """Hard limits that fired, strictest first. Each caps the profile; none can raise it."""
+    fired = sorted(version.fired_limits(a), key=lambda f: f[0])
     return tuple(Limit(code, PROFILES[cap], reason) for cap, code, reason in fired)
 
 
-def score(a: Answers, as_of: date) -> Result:
+def score(a: Answers, as_of: date, version: Version = CURRENT) -> Result:
     age = age_on(a.year_of_birth, as_of)
     cap_items = capacity_breakdown(a, age)
     tol_items = tolerance_breakdown(a)
-    capacity = 100 * _weighted_power_mean(list(cap_items), CAPACITY_POWER)
+    capacity = 100 * _weighted_power_mean(list(cap_items), version.capacity_power)
     tolerance = 100 * _weighted_power_mean(list(tol_items), 1)
     combined = combine(capacity, tolerance)
-    by_score = band(combined)
-    limits = limits_for(a)
+    by_score = band(combined, version)
+    limits = limits_for(a, version)
     binding = limits[0] if limits and PROFILES.index(limits[0].max_profile) < by_score else None
     final = PROFILES.index(binding.max_profile) if binding else by_score
     return Result(
-        version=VERSION,
+        version=version.name,
         profile=PROFILES[final],
         capacity=round(capacity, 2),
         tolerance=round(tolerance, 2),
@@ -237,7 +294,7 @@ def score(a: Answers, as_of: date) -> Result:
         binding_limit=binding,
         capacity_breakdown=cap_items,
         tolerance_breakdown=tol_items,
-        cutoffs=CUTOFFS,
+        cutoffs=version.cutoffs,
         age=age,
         as_of=as_of.isoformat(),
     )

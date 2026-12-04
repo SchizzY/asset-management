@@ -8,9 +8,14 @@ import pytest
 
 import scoring
 from schemas import AssessmentRequest
-from scoring import PROFILES, Answers, score
+from scoring import PROFILES, V1, Answers
 
 AS_OF = date(2026, 12, 3)
+
+
+def score(a: Answers, as_of: date) -> scoring.Result:
+    """This file pins scoring_v1, which stays unchanged for stored assessments; v2 is in test_scoring_v2.py."""
+    return scoring.score(a, as_of, V1)
 
 ORDER = {q: list(points) for q, points in scoring.POINTS.items()}
 CAPACITY_QS = ["horizon", "emergency_fund", "income_stability", "liquid_net_worth_share", "withdrawal_expected"]
@@ -37,7 +42,7 @@ def answers(age, h, e, inc, nw, wd, contrib, goal, dd, ml, pf, ex) -> Answers:
     )
 
 
-# The 22 example customers signed off on 2026-12-03 (docs/scoring.md).
+# The 22 example customers signed off on 2026-12-03 (docs/scoring.md), with their v1 labels.
 EXAMPLES = [
     ("Retiree drawing income soon", answers(72, 1, 3, 0, 1, 0, 0, 1, 1, 1, 0, 1), "conservative"),
     ("Saving for a house deposit in 18m", answers(28, 0, 2, 3, 2, 1, 1, 2, 2, 2, 1, 2), "conservative"),
@@ -97,20 +102,22 @@ def _cap_answers(idx, contrib, age):
     )
 
 
-def test_capacity_monotonic_exhaustive() -> None:
+@pytest.mark.parametrize("version", list(scoring.VERSIONS.values()), ids=list(scoring.VERSIONS))
+def test_capacity_monotonic_exhaustive(version) -> None:
     # Every capacity answer combination x ages: a riskier answer or a younger age never lowers capacity.
+    cap = lambda a, age: scoring.capacity_score(a, age, version)  # noqa: E731
     for idx, contrib in _capacity_combos():
         for age in AGES:
             a = _cap_answers(idx, contrib, age)
-            c = scoring.capacity_score(a, age)
+            c = cap(a, age)
             assert 0 <= c <= 100
             for q in CAPACITY_QS:
                 if idx[q] + 1 < len(ORDER[q]):
                     b = _cap_answers({**idx, q: idx[q] + 1}, contrib, age)
-                    assert scoring.capacity_score(b, age) >= c - 1e-9, (idx, q, age)
+                    assert cap(b, age) >= c - 1e-9, (idx, q, age)
             if not contrib:
-                assert scoring.capacity_score(_cap_answers(idx, 1, age), age) >= c - 1e-9
-            assert scoring.capacity_score(a, age - 1) >= c - 1e-9
+                assert cap(_cap_answers(idx, 1, age), age) >= c - 1e-9
+            assert cap(a, age - 1) >= c - 1e-9
 
 
 HIGH_CAPACITY = answers(30, 3, 3, 3, 3, 1, 1, 0, 0, 0, 0, 0)
@@ -145,14 +152,14 @@ def test_combine_and_band_monotonic() -> None:
                 assert scoring.combine(c + 0.5, t) >= s
             if t + 0.5 <= 100:
                 assert scoring.combine(c, t + 0.5) >= s
-    assert [scoring.band(x) for x in grid] == sorted(scoring.band(x) for x in grid)
+    assert [scoring.band(x, V1) for x in grid] == sorted(scoring.band(x, V1) for x in grid)
 
 
 def test_limits_never_raise_and_loosen_with_riskier_answers() -> None:
     seen_bands = set()
 
     def cap(a):
-        lim = scoring.limits_for(a)
+        lim = scoring.limits_for(a, V1)
         return PROFILES.index(lim[0].max_profile) if lim else len(PROFILES) - 1
 
     for idx in _tolerance_combos():
@@ -241,9 +248,9 @@ def test_answers_from_request() -> None:
 
 def test_signed_off_numbers_are_pinned() -> None:
     # docs/scoring.md, agreed 2026-12-03. Changing any of these means scoring_v2.
-    assert scoring.VERSION == "scoring_v1"
-    assert scoring.CUTOFFS == (28.0, 59.0, 84.0, 92.0)
-    assert scoring.CAPACITY_POWER == 0.5
+    assert V1.name == "scoring_v1"
+    assert V1.cutoffs == (28.0, 59.0, 84.0, 92.0)
+    assert V1.capacity_power == 0.5
     assert scoring.GAP_SHARE == 0.25
     assert scoring.CAPACITY_WEIGHTS == {
         "horizon": 30, "emergency_fund": 15, "liquid_net_worth_share": 15,
@@ -277,9 +284,9 @@ def test_age_points(age, points) -> None:
 def test_score_is_banded_as_shown() -> None:
     # Raw 91.9986 is stored and shown as 92.00, so it is Aggressive, not Growth.
     assert scoring.combine(94.994, 91.0) == 92.0
-    assert scoring.band(scoring.combine(94.994, 91.0)) == scoring.AGGRESSIVE
-    assert scoring.band(91.99) == scoring.GROWTH
-    assert [scoring.band(c) for c in scoring.CUTOFFS] == [1, 2, 3, 4]
+    assert scoring.band(scoring.combine(94.994, 91.0), V1) == scoring.AGGRESSIVE
+    assert scoring.band(91.99, V1) == scoring.GROWTH
+    assert [scoring.band(c, V1) for c in V1.cutoffs] == [1, 2, 3, 4]
 
 
 def test_sells_all_caps_a_high_scorer() -> None:
