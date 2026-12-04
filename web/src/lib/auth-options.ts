@@ -26,10 +26,27 @@ export const TOKEN_AUDIENCE = "asset-management-api";
  * would let a client pick a fresh address for every guess.
  */
 export const CLIENT_IP_HEADER = "x-asset-management-client-ip";
-const sharedMultiplier = (() => {
-  const n = Number(process.env.RATE_LIMIT_SHARED_MULTIPLIER);
-  return Number.isInteger(n) && n > 0 ? n : 10;
-})();
+
+const positiveInt = (value: string | undefined, fallback: number) => {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+};
+const sharedMultiplier = positiveInt(process.env.RATE_LIMIT_SHARED_MULTIPLIER, 10);
+/**
+ * Test-only: multiplies every Better Auth limit. CI's full-stack browser run signs up
+ * a dozen accounts in seconds, all from one address, and 3 per 10 s fails it. Unset
+ * (1) everywhere else; docker-compose.yml passes it through and only CI sets it.
+ */
+const testMultiplier = positiveInt(process.env.AUTH_RATE_LIMIT_TEST_MULTIPLIER, 1);
+if (testMultiplier > 1) {
+  console.warn(`AUTH_RATE_LIMIT_TEST_MULTIPLIER=${testMultiplier}: sign-in limits raised. Test use only.`);
+}
+
+/** The limit for one Better Auth request, given Better Auth's own for its path. */
+export const authRateLimit = (request: Request, current: { window: number; max: number }) => ({
+  window: current.window,
+  max: current.max * testMultiplier * (request.headers.has(CLIENT_IP_HEADER) ? 1 : sharedMultiplier),
+});
 
 const baseURL = process.env.BETTER_AUTH_URL;
 
@@ -47,12 +64,7 @@ export const authOptions = {
   disabledPaths: ["/token"],
   advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
   rateLimit: {
-    customRules: {
-      "/**": (request: Request, current: { window: number; max: number }) =>
-        request.headers.has(CLIENT_IP_HEADER)
-          ? current
-          : { window: current.window, max: current.max * sharedMultiplier },
-    },
+    customRules: { "/**": authRateLimit },
   },
   emailAndPassword: {
     enabled: true,

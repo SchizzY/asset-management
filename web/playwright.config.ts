@@ -31,13 +31,15 @@ const MOCK_API = { API_KEY: "e2e-api-key-" + "x".repeat(32), STATS_TOKEN: E2E_ST
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
-  reporter: "list",
+  // CI also keeps an HTML report, uploaded when the run fails.
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
     { name: "app", dependencies: ["setup"], use: { storageState: AUTH_FILE } },
   ],
   use: {
     baseURL,
+    trace: process.env.CI ? "retain-on-failure" : "off",
     channel: process.env.PW_CHANNEL,
     connectOptions: process.env.PW_WS_ENDPOINT ? { wsEndpoint: process.env.PW_WS_ENDPOINT } : undefined,
   },

@@ -106,6 +106,8 @@ services:
       RATE_LIMIT_RESULTS_PER_MINUTE: ${RATE_LIMIT_RESULTS_PER_MINUTE:-60}
       RATE_LIMIT_EVENTS_PER_MINUTE: ${RATE_LIMIT_EVENTS_PER_MINUTE:-120}
       STATS_TOKEN: ${STATS_TOKEN:-}
+      # Test-only, for CI's browser tests (see .env.example). Leave unset.
+      AUTH_RATE_LIMIT_TEST_MULTIPLIER: ${AUTH_RATE_LIMIT_TEST_MULTIPLIER:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 10s

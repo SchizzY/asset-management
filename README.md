@@ -1,5 +1,7 @@
 # Asset Management: risk profiling and portfolio recommendation
 
+[![CI](https://github.com/SchizzY/asset-management/actions/workflows/ci.yml/badge.svg)](https://github.com/SchizzY/asset-management/actions/workflows/ci.yml)
+
 A customer answers a 15-question suitability questionnaire. The API scores their
 risk profile, turns it into a target allocation with one ETF per sleeve, stores
 everything in one immutable record, and the results page explains it in plain
@@ -114,6 +116,7 @@ Optional rate-limit settings for the web server (in `web/.env.local`; defaults s
 | `RATE_LIMIT_EVENTS_PER_MINUTE` | 120 | `POST /api/events` per client per minute |
 | `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that puts the caller's address last in `X-Forwarded-For` (by setting or appending it). Then each IP gets its own allowance. Unset, everyone shares one. |
 | `RATE_LIMIT_SHARED_MULTIPLIER` | 10 | When everyone shares one allowance: the per-minute limits are multiplied by this, and there is no daily cap |
+| `AUTH_RATE_LIMIT_TEST_MULTIPLIER` | unset | **Test-only.** Multiplies Better Auth's sign-in and sign-up limit (3 per 10 s per address) for browser tests that sign up many accounts from one address; CI sets it. Never set it for real use: it weakens the guard against password guessing. The server logs a warning when it's set. |
 
 Optional: set the same `STATS_TOKEN` (32+ random characters) in `api/.env` and
 `web/.env.local` to turn on http://localhost:3000/stats, a page of usage and
@@ -127,8 +130,29 @@ cd web && pnpm test                    # form validation against the shared case
 cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-in full-stack tests;
                                        # signs up a test user, so it needs the auth database
 # E2E_FULL_STACK=1 pnpm test:e2e       # also submit for real (API + database running)
+# E2E_FULL_STACK=1 E2E_BASE_URL=http://localhost:3000 pnpm test:e2e   # against docker compose, as CI
+#                                      # does (set AUTH_RATE_LIMIT_TEST_MULTIPLIER=20 in .env)
 # E2E_PORT=3200 ...                    # run the web server on another port (BETTER_AUTH_URL to match)
 ```
+
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request
+and every push to `main`, in three parallel jobs:
+
+- **Web:** `pnpm lint`, `pnpm typecheck` and `pnpm test`.
+- **API:** `pytest` with a Postgres service container, set up by the same
+  `api/docker/migrate.sh` as Docker, so the database tests (row-level security,
+  insert-only table) run instead of skipping. The job fails if they skip.
+- **Browser tests:** writes a throwaway `.env` of random values (no OpenRouter key,
+  so no AI summary), starts the whole app with `docker compose up --build --wait`,
+  and runs every Playwright test against it with `E2E_FULL_STACK=1`: real sign-ups,
+  real submissions, and one customer unable to open another's result. When it
+  fails, the Playwright report and `docker compose logs` are uploaded as artifacts.
+
+All the tests sign up from one address, so that job sets
+`AUTH_RATE_LIMIT_TEST_MULTIPLIER` (test-only, off by default) to raise Better Auth's
+limit of 3 sign-ins or sign-ups per 10 seconds per address.
 
 ## What I cut, why, and what's next
 

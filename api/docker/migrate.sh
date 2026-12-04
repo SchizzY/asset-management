@@ -1,10 +1,10 @@
 #!/bin/sh
 # Database setup for docker compose (the `migrate` service). Runs on every `up`;
-# each step is a no-op when already done.
+# each step is a no-op when already done. CI runs it too, with PGHOST=localhost.
 set -eu
 
 # As the postgres superuser: the owner role, and the database handed to it.
-export PGHOST=db PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD" PGDATABASE=asset-management
+export PGHOST="${PGHOST:-db}" PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD" PGDATABASE=asset-management
 psql -q -v ON_ERROR_STOP=1 -v owner_password="$DB_OWNER_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE asset-management LOGIN PASSWORD %L', :'owner_password')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'asset-management') \gexec

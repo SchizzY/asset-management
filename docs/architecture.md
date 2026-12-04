@@ -298,6 +298,9 @@ there. So:
   otherwise none, and then everyone shares one allowance, 10 times larger. By
   default it would read `X-Forwarded-For`, which a client can set to a new
   address for every guess.
+- **Test-only:** `AUTH_RATE_LIMIT_TEST_MULTIPLIER` multiplies that Better Auth
+  limit. CI's browser tests sign up a dozen accounts in seconds from one address,
+  so CI sets it to 20; unset, it is 1. The server logs a warning when it's set.
 
 Counters live in one process and reset when it restarts. That's enough for one
 server and about 50 users. Running several copies would need a shared store,

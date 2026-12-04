@@ -1,0 +1,162 @@
+# Every pull request and every push to main: the web checks, the API tests against
+# a real Postgres, and the browser tests against the whole app in Docker.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web (lint, typecheck, unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      # A fixed pnpm store on the checkout's disk, so setup-node caches the folder
+      # pnpm really uses (pnpm moves its store when it can't hard-link across disks).
+      - run: echo "pnpm_config_store_dir=$RUNNER_TEMP/pnpm-store" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v6 # the version in packageManager
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24 # as in web/Dockerfile
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  api:
+    name: API (pytest, with Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16 # as in docker-compose.yml
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: asset-management
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d asset-management"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: api
+    env:
+      # A throwaway database that lives as long as this job: fixed passwords are fine.
+      PGHOST: localhost
+      POSTGRES_PASSWORD: postgres
+      DB_OWNER_PASSWORD: ci0owner
+      DB_APP_PASSWORD: ci0app
+      DB_AUTH_PASSWORD: ci0auth
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset-management:ci0owner@localhost:5432/asset-management
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          pipx install poetry==2.5.1 # as in api/Dockerfile
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12" # as in api/Dockerfile
+          cache: poetry
+          cache-dependency-path: api/poetry.lock
+      - run: poetry install --no-root --no-interaction
+      # The same setup as docker compose: owner role, migrations, the two logins.
+      # psql comes with GitHub's Ubuntu image; elsewhere (act) install it.
+      - run: |
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          poetry run sh docker/migrate.sh
+      # The database tests read api/.env; they log in as the API does (asset_management_app).
+      - run: |
+          {
+            echo "DATABASE_URL=postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@localhost:5432/asset-management"
+            echo "MIGRATIONS_DATABASE_URL=${MIGRATIONS_DATABASE_URL}"
+          } > .env
+      # -rs lists skips; the database tests skip quietly when Postgres is unreachable,
+      # which here would be a broken job, not a pass.
+      - run: |
+          poetry run pytest -rs | tee pytest.log
+          if grep -E "SKIPPED .*(database unreachable|DATABASE_URL not set|dev database not reachable)" pytest.log; then
+            echo "::error::The database tests were skipped"; exit 1
+          fi
+
+  e2e:
+    name: Browser tests (whole app in Docker)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # A fixed pnpm store on the checkout's disk, so setup-node caches the folder
+      # pnpm really uses (pnpm moves its store when it can't hard-link across disks).
+      - run: echo "pnpm_config_store_dir=$RUNNER_TEMP/pnpm-store" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      # Installs first: they write a lot to disk, and the app should start after.
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      # Random values for this run only. No OPENROUTER_API_KEY: no AI summary.
+      # AUTH_RATE_LIMIT_TEST_MULTIPLIER: every test signs up from the same address.
+      - name: Write a throwaway .env
+        run: |
+          {
+            echo "API_KEY=$(openssl rand -hex 32)"
+            echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)"
+            echo "DATA_MASTER_KEY=$(openssl rand -base64 32)"
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)"
+            echo "DB_OWNER_PASSWORD=$(openssl rand -hex 24)"
+            echo "DB_APP_PASSWORD=$(openssl rand -hex 24)"
+            echo "DB_AUTH_PASSWORD=$(openssl rand -hex 24)"
+            echo "STATS_TOKEN=$(openssl rand -hex 32)"
+            echo "AUTH_RATE_LIMIT_TEST_MULTIPLIER=20"
+          } > .env
+      - name: Start the app
+        run: docker compose up -d --build --wait --wait-timeout 600
+      # Write out what the installs and image builds left in memory. Otherwise
+      # Postgres's first commits wait behind that flush (seen: a sign-up's COMMIT
+      # stuck 7.5 s in WALSync), and the first sign-up times out.
+      - name: Flush the disk
+        run: sync
+      - name: Playwright, against the real stack
+        run: pnpm test:e2e
+        working-directory: web
+        env:
+          E2E_FULL_STACK: "1"
+          E2E_BASE_URL: http://localhost:3000
+      - name: Collect the app's logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps > compose-logs.txt
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-failure
+          path: |
+            web/playwright-report/
+            web/test-results/
+            compose-logs.txt
+          retention-days: 14
+      - name: Stop the app
+        if: always()
+        run: docker compose down -v
