@@ -1,0 +1,87 @@
+{
+  "about": "Shared validation cases for POST /assessments. api/tests/test_validation_parity.py and web/src/lib/questionnaire/schema.test.ts both run every case and must reach the same verdict. Each case starts from `base`, applies `set` and removes `drop`. \"$AGE:n\" means the year someone aged n was born this year. \"$REPEAT:s:n\" means s repeated n times. `form: false` marks payloads the form can't produce (wrong types, unknown keys); only the API is checked for those.",
+  "base": {
+    "yearOfBirth": "$AGE:35",
+    "horizon": "10y_plus",
+    "initialAmount": 25000,
+    "monthlyContribution": 500,
+    "emergencyFund": "3_6m",
+    "incomeStability": "salaried",
+    "liquidNetWorthShare": "10_25",
+    "withdrawalExpected": "no",
+    "primaryGoal": "balanced_growth",
+    "drawdownReaction": "hold",
+    "maxLoss": "-15",
+    "portfolioPreference": "B",
+    "experience": "funds_only",
+    "baseCurrency": "USD",
+    "exclusions": ["none"],
+    "notes": null
+  },
+  "options": {
+    "horizon": ["lt_2y", "2_5y", "5_10y", "10y_plus"],
+    "emergencyFund": ["none", "lt_3m", "3_6m", "6m_plus"],
+    "incomeStability": ["salaried", "variable", "self_employed", "no_earned_income"],
+    "liquidNetWorthShare": ["lt_10", "10_25", "25_50", "gt_50"],
+    "withdrawalExpected": ["yes", "no"],
+    "primaryGoal": ["capital_preservation", "income", "balanced_growth", "aggressive_growth"],
+    "drawdownReaction": ["sell_all", "sell_some", "hold", "buy_more"],
+    "maxLoss": ["0", "-5", "-15", "-30_plus"],
+    "portfolioPreference": ["A", "B", "C"],
+    "experience": ["none", "funds_only", "stocks_etfs", "derivatives_leverage"],
+    "baseCurrency": ["USD", "AED", "EUR", "GBP"],
+    "exclusions": ["none", "no_crypto", "sharia_only", "esg_preference"]
+  },
+  "cases": [
+    { "name": "the base answers", "expect": "accept" },
+
+    { "name": "age exactly 18", "set": { "yearOfBirth": "$AGE:18" }, "expect": "accept" },
+    { "name": "age 17", "set": { "yearOfBirth": "$AGE:17" }, "expect": "reject" },
+    { "name": "age exactly 110", "set": { "yearOfBirth": "$AGE:110" }, "expect": "accept" },
+    { "name": "age 111", "set": { "yearOfBirth": "$AGE:111" }, "expect": "reject" },
+    { "name": "born in the future", "set": { "yearOfBirth": "$AGE:-1" }, "expect": "reject" },
+    { "name": "year as a string", "set": { "yearOfBirth": "1985" }, "expect": "reject", "form": false },
+    { "name": "year as a decimal", "set": { "yearOfBirth": 1985.5 }, "expect": "reject", "form": false },
+
+    { "name": "initial amount of one cent", "set": { "initialAmount": 0.01 }, "expect": "accept" },
+    { "name": "initial amount zero", "set": { "initialAmount": 0 }, "expect": "reject" },
+    { "name": "initial amount negative", "set": { "initialAmount": -1 }, "expect": "reject" },
+    { "name": "initial amount with pennies", "set": { "initialAmount": 1234.56 }, "expect": "accept" },
+    { "name": "initial amount with three decimals", "set": { "initialAmount": 1.005 }, "expect": "reject" },
+    { "name": "initial amount at the ceiling", "set": { "initialAmount": 1000000000000 }, "expect": "accept" },
+    { "name": "initial amount over the ceiling", "set": { "initialAmount": 1000000000001 }, "expect": "reject" },
+    { "name": "initial amount as a string", "set": { "initialAmount": "25000" }, "expect": "reject", "form": false },
+    { "name": "initial amount as true", "set": { "initialAmount": true }, "expect": "reject", "form": false },
+
+    { "name": "monthly contribution zero", "set": { "monthlyContribution": 0 }, "expect": "accept" },
+    { "name": "monthly contribution negative", "set": { "monthlyContribution": -0.01 }, "expect": "reject" },
+    { "name": "monthly contribution with three decimals", "set": { "monthlyContribution": 10.001 }, "expect": "reject" },
+    { "name": "monthly contribution over the ceiling", "set": { "monthlyContribution": 1000000000001 }, "expect": "reject" },
+
+    { "name": "unknown horizon", "set": { "horizon": "forever" }, "expect": "reject" },
+    { "name": "max loss as a number", "set": { "maxLoss": -15 }, "expect": "reject", "form": false },
+    { "name": "lower-case currency", "set": { "baseCurrency": "usd" }, "expect": "reject" },
+    { "name": "unsupported currency", "set": { "baseCurrency": "JPY" }, "expect": "reject" },
+    { "name": "portfolio D", "set": { "portfolioPreference": "D" }, "expect": "reject" },
+
+    { "name": "no exclusions at all", "set": { "exclusions": [] }, "expect": "reject" },
+    { "name": "two exclusions", "set": { "exclusions": ["no_crypto", "esg_preference"] }, "expect": "accept" },
+    { "name": "all three real exclusions", "set": { "exclusions": ["no_crypto", "sharia_only", "esg_preference"] }, "expect": "accept" },
+    { "name": "none plus another", "set": { "exclusions": ["none", "no_crypto"] }, "expect": "reject" },
+    { "name": "duplicate exclusion", "set": { "exclusions": ["no_crypto", "no_crypto"] }, "expect": "reject" },
+    { "name": "unknown exclusion", "set": { "exclusions": ["no_tobacco"] }, "expect": "reject" },
+    { "name": "exclusions as a string", "set": { "exclusions": "none" }, "expect": "reject", "form": false },
+
+    { "name": "a short note", "set": { "notes": "Buying a flat in 2028." }, "expect": "accept" },
+    { "name": "note of exactly 1000 characters", "set": { "notes": "$REPEAT:a:1000" }, "expect": "accept" },
+    { "name": "note of 1001 characters", "set": { "notes": "$REPEAT:a:1001" }, "expect": "reject" },
+    { "name": "note of 1000 emoji", "set": { "notes": "$REPEAT:💷:1000" }, "expect": "accept" },
+    { "name": "note with line breaks and tabs", "set": { "notes": "Line one\n\tLine two\r\n" }, "expect": "accept" },
+    { "name": "note with a control character", "set": { "notes": "bell \u0007 here" }, "expect": "reject" },
+    { "name": "note as a number", "set": { "notes": 42 }, "expect": "reject", "form": false },
+
+    { "name": "missing a required answer", "drop": ["horizon"], "expect": "reject", "form": false },
+    { "name": "missing notes key", "drop": ["notes"], "expect": "reject", "form": false },
+    { "name": "an unknown extra field", "set": { "isAdmin": true }, "expect": "reject", "form": false }
+  ]
+}

@@ -23,6 +23,11 @@ const choice = <V extends string>(o: readonly { value: V }[]) =>
 // and parsed to numbers on submit. Commas and spaces are ignored.
 export const parseAmount = (s: string) => Number(s.replace(/[,\s]/g, ""));
 const amountPattern = /^\d[\d,\s]*(\.\d{1,2})?$/;
+// Same sanity ceiling as the API (api/schemas.py MAX_AMOUNT); not a product limit.
+const MAX_AMOUNT = 1_000_000_000_000;
+const tooLarge = "That amount is too large. Please check it.";
+// Control characters other than tab / newline / carriage return, as the API rejects.
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 
 const MIN_AGE = 18;
 const MAX_AGE = 110;
@@ -45,12 +50,14 @@ export const questionnaireSchema = z
       .trim()
       .min(1, "Please enter an amount.")
       .regex(amountPattern, "Enter a number, e.g. 25,000.")
-      .refine((s) => parseAmount(s) > 0, "The initial amount must be more than zero."),
+      .refine((s) => parseAmount(s) > 0, "The initial amount must be more than zero.")
+      .refine((s) => parseAmount(s) <= MAX_AMOUNT, tooLarge),
     monthlyContribution: z
       .string()
       .trim()
       .min(1, "Enter an amount, or 0 if you don't plan to add money.")
-      .regex(amountPattern, "Enter a number, e.g. 500 — or 0."),
+      .regex(amountPattern, "Enter a number, e.g. 500 — or 0.")
+      .refine((s) => parseAmount(s) <= MAX_AMOUNT, tooLarge),
     emergencyFund: choice(EMERGENCY_FUND),
     incomeStability: choice(INCOME_STABILITY),
     liquidNetWorthShare: choice(LIQUID_NET_WORTH_SHARE),
@@ -71,10 +78,14 @@ export const questionnaireSchema = z
       .refine(
         (a) => !(a.includes("none") && a.length > 1),
         "“None” can't be combined with other exclusions.",
-      ),
+      )
+      .refine((a) => new Set(a).size === a.length, "Each exclusion can only be chosen once."),
 
     // Optional
-    notes: z.string().max(1000, "Please keep this under 1,000 characters."),
+    notes: z
+      .string()
+      .max(1000, "Please keep this under 1,000 characters.")
+      .refine((s) => !CONTROL.test(s), "Please remove any unusual hidden characters."),
   });
 
 export type QuestionnaireValues = z.infer<typeof questionnaireSchema>;
