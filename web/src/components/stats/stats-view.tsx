@@ -100,6 +100,8 @@ function Periods({ days, basePath }: { days: number | null; basePath: string }) 
         <Link
           key={o.label}
           href={o.href}
+          // Switching period keeps your place; by default a link jumps to the top.
+          scroll={false}
           aria-current={o.value === days ? "page" : undefined}
           className="border border-border px-3 py-1.5 text-sm aria-[current=page]:border-foreground aria-[current=page]:bg-foreground aria-[current=page]:text-background"
         >
