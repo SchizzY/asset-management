@@ -1,11 +1,14 @@
 # One-command setup: `cp .env.example .env`, fill it in, `docker compose up`.
-# Then open http://localhost:3000. Only the proxy (in front of web) is published.
+# Then open PUBLIC_URL (default http://localhost:3000). Only the proxy (in front of
+# web) is published, on port 3000 of every interface of this machine.
 #
 # Start order: db -> migrate -> api, and auth-migrate -> web -> proxy. The API
 # fetches web's signing keys (JWKS) on first use, not at startup, and web's
 # healthcheck passes even when the API is down, so neither waits on the other.
 
-x-public-url: &public-url ${BETTER_AUTH_URL:-http://localhost:3000}
+# The address people type in their browser. Better Auth's base URL and the token
+# issuer the API checks, so it must match exactly (scheme, host and port).
+x-public-url: &public-url ${PUBLIC_URL:-http://localhost:3000}
 
 services:
   db:
@@ -58,6 +61,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@db:5432/asset-management
       # The web container calls http://api:8001, so "api" must be an allowed host.
       ALLOWED_HOSTS: api,localhost,127.0.0.1
+      # Fetched container to container, so the internal address, whatever PUBLIC_URL is.
       AUTH_JWKS_URL: http://web:3000/api/auth/jwks
       AUTH_ISSUER: *public-url
       DATA_MASTER_KEY: ${DATA_MASTER_KEY:?set DATA_MASTER_KEY in .env}

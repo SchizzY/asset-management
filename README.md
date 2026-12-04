@@ -29,6 +29,10 @@ Open http://localhost:3000. The first start builds the images and sets up the
 database; your results are kept in a Docker volume between restarts.
 `docker compose down -v` deletes them.
 
+To open it from another computer on your network, set `PUBLIC_URL` in `.env` to
+this machine's address, e.g. `PUBLIC_URL=http://192.168.1.20:3000`, and run
+`docker compose up -d` again. Sign-in only works from that exact address.
+
 ### Without Docker
 
 Needs Python 3.12+, [Poetry](https://python-poetry.org), Node 20+, pnpm, and
