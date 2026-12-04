@@ -90,6 +90,7 @@ test("a customer answers every question by hand and lands on their result", asyn
 for (const [what, statuses, message] of [
   ["the server fails", [502, 201], /Something went wrong on our side/],
   ["the connection drops", ["offline", 201], /couldn't reach the server/],
+  ["there were too many tries", [429, 201], "Too many tries. Please wait a minute and try again."],
 ] as const) {
   test(`when ${what}, the answers are kept and trying again works`, async ({ page }) => {
     const posts = await respondWith(page, ...statuses);

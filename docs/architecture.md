@@ -170,3 +170,42 @@ stored profile; tests check this for both scoring and recommendation.
   adds it.
 - The form and the API validate against the same shared cases
   (`contracts/assessment-validation.json`), so they accept exactly the same answers.
+
+## 7. Rate limits
+
+The Next server is the only door the browser uses, so the limits live there
+(`web/src/lib/rate-limit.ts`). They are fixed windows held in memory:
+
+- **Submitting** (`POST /api/assessments`): 10 a minute and 50 a day per client.
+  The answer is a `429` with `Retry-After`. Every response from this route also
+  carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. The
+  form says "Too many tries. Please wait a minute and try again." and keeps the
+  draft.
+- **Opening a result**: 60 a minute. The page is a server component that has
+  already started streaming with a `200` when the data is fetched, so it can't
+  answer `429`. It shows a "Please wait a minute" message with a Try again button
+  instead. The check sits in `getAssessment`, so it counts one per page view,
+  whether the visit is a full load or an in-app navigation.
+- **Events** (`POST /api/events`): a ready-made limit of 120 a minute.
+
+All four numbers can be changed with environment variables (see the README).
+
+**Who is "a client".** Next 16 doesn't tell route handlers or pages the caller's
+network address. `next start` copies it into the `X-Forwarded-For` header, but
+only if the request didn't already have one, so a caller can write anything
+there. So:
+
+- With `TRUST_PROXY=1` (only behind a reverse proxy we run, which sets the
+  header to the address it saw, or adds that address to the end), each client
+  is counted by the last address in it.
+- Without it, nothing the server sees can be trusted, and everyone shares one
+  allowance. So that one busy person can't lock everyone out, the shared
+  allowance has only the per-minute limits, 10 times larger
+  (`RATE_LIMIT_SHARED_MULTIPLIER`), and no daily cap. The server logs a warning
+  the first time it falls back to it.
+- Once accounts exist, a signed-in user can be counted by their id instead
+  (`clientKey(headers, { userId })`).
+
+Counters live in one process and reset when it restarts. That's enough for one
+server and about 50 users. Running several copies would need a shared store,
+such as Redis or Postgres.
