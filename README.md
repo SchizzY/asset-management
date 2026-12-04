@@ -59,6 +59,17 @@ curl -s localhost:3000/api/health  # web: 200 while it serves, plus whether the 
 
 See [architecture § 7](docs/architecture.md#7-health-checks) for the fields.
 
+Optional rate-limit settings for the web server (in `web/.env.local`; defaults shown):
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `RATE_LIMIT_SUBMIT_PER_MINUTE` | 10 | Submissions per client per minute |
+| `RATE_LIMIT_SUBMIT_PER_DAY` | 50 | Submissions per client per 24 hours |
+| `RATE_LIMIT_RESULTS_PER_MINUTE` | 60 | Result pages opened per client per minute |
+| `RATE_LIMIT_EVENTS_PER_MINUTE` | 120 | `POST /api/events` per client per minute |
+| `TRUST_PROXY` | unset | Set to `1` only behind a reverse proxy that puts the caller's address last in `X-Forwarded-For` (by setting or appending it). Then each IP gets its own allowance. Unset, everyone shares one. |
+| `RATE_LIMIT_SHARED_MULTIPLIER` | 10 | When everyone shares one allowance: the per-minute limits are multiplied by this, and there is no daily cap |
+
 **Tests:**
 
 ```sh
@@ -78,9 +89,13 @@ cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-i
   person should look at (for example "I need this money for surgery next year"),
   never to change the score.
 - **No accounts.** A result is reachable by anyone who has its link (an
-  unguessable id). Answers are not tied to a person, and there is no rate
-  limiting. Next: sign-in, results tied to the customer, and rate limits on the
-  Next route.
+  unguessable id). Answers are not tied to a person. Submitting and opening
+  results are rate-limited on the Next server, in memory (one server only; see
+  [architecture](docs/architecture.md#7-rate-limits)). Without accounts, a person
+  is recognised by their IP address, and only when a reverse proxy we control
+  reports it (`TRUST_PROXY=1`). Otherwise everyone shares one, larger,
+  per-minute allowance. Next:
+  sign-in, results tied to the customer, and limits counted per signed-in user.
 - **Fund-list gaps are disclosed, not solved.**
   - There are no currency-hedged funds, so EUR and GBP customers carry US-dollar
     risk. The results page warns about it, prominently for cautious profiles.

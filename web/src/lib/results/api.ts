@@ -2,12 +2,17 @@
 // The results page calls FastAPI directly from the server, the same way the POST
 // route handler does, so the key never reaches the browser.
 
+import { headers } from "next/headers";
+import { LIMITS, check, clientKey } from "@/lib/rate-limit";
 import type { AssessmentResult, Summary } from "./types";
 
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type Lookup = { kind: "found"; result: AssessmentResult } | { kind: "not_found" };
+export type Lookup =
+  | { kind: "found"; result: AssessmentResult }
+  | { kind: "not_found" }
+  | { kind: "rate_limited" };
 
 /** Thrown when the API can't give an answer; the route's error boundary offers a retry. */
 export class ResultUnavailable extends Error {}
@@ -16,6 +21,10 @@ export async function getAssessment(id: string): Promise<Lookup> {
   if (typeof window !== "undefined") throw new Error("getAssessment is server-only");
   // Anything that isn't an id never reaches the API.
   if (!UUID.test(id)) return { kind: "not_found" };
+  // One count per page view. This runs while the page streams, after its 200 has
+  // been sent, so the page shows a message instead of answering 429. The AI summary
+  // is part of the same view and isn't counted separately.
+  if (!check(LIMITS.results, clientKey(await headers())).ok) return { kind: "rate_limited" };
 
   const apiUrl = process.env.API_URL;
   const apiKey = process.env.API_KEY;

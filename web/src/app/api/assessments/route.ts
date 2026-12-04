@@ -4,6 +4,8 @@
 // and forwards to FastAPI server-to-server, so the key never reaches the client
 // and the API refuses anything that didn't come through this server.
 
+import { LIMITS, checkRequest, withRateLimitHeaders } from "@/lib/rate-limit";
+
 const MAX_BODY_BYTES = 16 * 1024;
 const UPSTREAM_TIMEOUT_MS = 10_000;
 
@@ -50,6 +52,13 @@ export async function POST(request: Request) {
 
   if (!isSameOrigin(request)) return error(403, "Origin not allowed.");
 
+  // Counted before the body is read; every response from here on carries RateLimit-*.
+  const limited = checkRequest(LIMITS.submit, request);
+  if (limited instanceof Response) return limited;
+  return withRateLimitHeaders(await forward(request, apiUrl, apiKey), limited);
+}
+
+async function forward(request: Request, apiUrl: string, apiKey: string): Promise<Response> {
   const mediaType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (mediaType !== "application/json") {
     return error(415, "Content-Type must be application/json.");

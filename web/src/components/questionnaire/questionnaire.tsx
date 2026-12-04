@@ -102,6 +102,10 @@ export function Questionnaire() {
       toast.error("Some answers weren't accepted. Please check them and try again.");
       return;
     }
+    if (res.status === 429) {
+      toast.error("Too many tries. Please wait a minute and try again.");
+      return;
+    }
     if (!res.ok) {
       toast.error("Something went wrong on our side. Your answers are saved — please try again.");
       return;
