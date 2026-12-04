@@ -84,7 +84,7 @@ async function MyAssessments() {
         <li key={a.id}>
           <Link
             href={`/assessments/${a.id}`}
-            className="flex items-baseline justify-between gap-4 py-3 text-sm hover:bg-muted/50 focus-visible:bg-muted/50"
+            className="flex items-baseline justify-between gap-4 px-4 py-4 text-sm hover:bg-muted/50 focus-visible:bg-muted/50"
           >
             <span className="text-muted-foreground tabular-nums">{day(a.createdAt)}</span>{" "}
             <span>{PROFILE_LABEL[a.profile] ?? a.profile}</span>
