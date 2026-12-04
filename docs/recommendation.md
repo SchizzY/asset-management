@@ -377,10 +377,10 @@ How each finding is handled in v1 is in brackets.
    by the short-horizon or no-loss limit.
 2. **Bitcoin 2% (Growth) / 3% (Aggressive)**, taken from US equity. Spot bitcoin ETFs only, ranked by the
    normal rule (BITB, 0.20%), exempt from the 3-year rule. Removed by "no crypto", Sharia or ESG.
-3. **SPSK concentration is disclosed, not capped** (65% of a Conservative Sharia portfolio). README flags
+3. **SPSK concentration is disclosed, not capped** (65% of a Conservative Sharia portfolio). The README flags
    the universe gap.
 4. **Tie-breaks fee → oldest → ticker** stand: IVV over VTI, SPDW over VEA, AGG over BND.
 5. **ESG is a preference, not a filter**, and an ESG customer gets no bitcoin.
 6. **Currency:** no allocation change for EUR/GBP, only disclosure, shown prominently to Conservative and
-   Moderately conservative EUR/GBP customers. README flags that there are no hedged funds.
-7. **Sharia cash and gold are held as plain uninvested cash**, explained. README flags both gaps.
+   Moderately conservative EUR/GBP customers. The README flags that there are no hedged funds.
+7. **Sharia cash and gold are held as plain uninvested cash**, explained. The README flags both gaps.
