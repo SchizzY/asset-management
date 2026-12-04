@@ -202,3 +202,26 @@ check, for `GET` on exactly `/health`; host and origin checks still apply.
 `api` is the API's `status` (`ok` / `degraded` / `down`), `unreachable` (no
 answer, timeout, or not our API), or `not_configured` (no `API_URL`); `status`
 is `ok` only when `api` is.
+
+## 8. Security headers
+
+- **Every response** (`web/next.config.ts`): `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
+  a `Permissions-Policy` that turns off camera, microphone, location and similar,
+  and, in production builds, `Strict-Transport-Security` (browsers ignore it over
+  plain http, so `http://localhost` still works).
+- **Pages** (`web/src/proxy.ts`): a Content-Security-Policy with a fresh random
+  nonce per request. Only scripts carrying that nonce run (`'strict-dynamic'`
+  lets them load Next's other chunks); everything else defaults to this site
+  only, nothing can frame the app, and the browser can only call this server.
+  Inline styles are allowed (React sets bar widths with `style`); `'unsafe-eval'`
+  only in `next dev`.
+- **The cost:** Next can only put the nonce on scripts when it renders a page for
+  a request. So the root layout calls `connection()`, and no page is prerendered
+  any more: each visit renders on the server (a few ms here). The results page
+  still streams the same way. Hashes can't replace the nonce, because the results
+  page's inline scripts contain per-request data. Next's experimental SRI option
+  covers script files only, not those inline scripts.
+- `web/e2e/test.ts` fails any browser test that logs a CSP violation;
+  `web/e2e/security-headers.spec.ts` checks the headers and that every script in
+  the HTML carries the nonce.
