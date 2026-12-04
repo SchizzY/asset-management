@@ -21,7 +21,7 @@ words, with live fund figures (or snapshot figures when Yahoo is unavailable).
 With Docker (Compose v2.17 or later):
 
 ```sh
-cp .env.example .env      # fill in the API key and the three database passwords
+cp .env.example .env      # fill in each value; the file says how to make it
 docker compose up --build
 ```
 

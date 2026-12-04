@@ -1,5 +1,11 @@
 # One-command setup: `cp .env.example .env`, fill it in, `docker compose up`.
 # Then open http://localhost:3000. Only the proxy (in front of web) is published.
+#
+# Start order: db -> migrate -> api, and auth-migrate -> web -> proxy. The API
+# fetches web's signing keys (JWKS) on first use, not at startup, and web's
+# healthcheck passes even when the API is down, so neither waits on the other.
+
+x-public-url: &public-url ${BETTER_AUTH_URL:-http://localhost:3000}
 
 services:
   db:
@@ -10,13 +16,18 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d asset-management"]
+      # Over TCP: during first-time setup a temporary server answers on the Unix
+      # socket only, and it would pass too early.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d asset-management"]
       interval: 2s
       timeout: 5s
       retries: 30
+      # First-time setup can take minutes on a slow disk; failures in this window
+      # don't count. Stopping db mid-setup leaves a broken volume (`down -v` to reset).
+      start_period: 5m
 
   # One-shot: creates the owner role, runs the migrations as it, then creates the
-  # API's restricted login. Safe to run on every `up`.
+  # API's login (asset_management_app) and Better Auth's (asset_management_auth). Safe on every `up`.
   migrate:
     image: asset-management-api
     build:
@@ -28,6 +39,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD in .env}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in .env}
+      DB_AUTH_PASSWORD: ${DB_AUTH_PASSWORD:?set DB_AUTH_PASSWORD in .env}
       MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset-management:${DB_OWNER_PASSWORD}@db:5432/asset-management
     depends_on:
       db:
@@ -41,9 +53,15 @@ services:
         repo: .
     environment:
       API_KEY: ${API_KEY:?set API_KEY in .env}
+      # asset_management_app, never the owner: the API refuses to start as a login that
+      # bypasses row-level security.
       DATABASE_URL: postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@db:5432/asset-management
       # The web container calls http://api:8001, so "api" must be an allowed host.
       ALLOWED_HOSTS: api,localhost,127.0.0.1
+      AUTH_JWKS_URL: http://web:3000/api/auth/jwks
+      AUTH_ISSUER: *public-url
+      DATA_MASTER_KEY: ${DATA_MASTER_KEY:?set DATA_MASTER_KEY in .env}
+      STATS_TOKEN: ${STATS_TOKEN:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     healthcheck:
       # /health needs no API key; 127.0.0.1 is in ALLOWED_HOSTS.
@@ -57,9 +75,24 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  # One-shot: Better Auth's tables in the `auth` schema, as asset_management_auth.
+  auth-migrate:
+    image: asset-management-web
+    build: web
+    command: ["node", "scripts/auth-migrate.mts"]
+    environment: &auth-env
+      AUTH_DATABASE_URL: postgres://asset_management_auth:${DB_AUTH_PASSWORD}@db:5432/asset-management
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_URL: *public-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   web:
+    image: asset-management-web
     build: web
     environment:
+      <<: *auth-env
       API_URL: http://api:8001
       API_KEY: ${API_KEY}
       # Only the proxy can reach web, and it sets X-Forwarded-For itself.
@@ -76,6 +109,8 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
+      auth-migrate:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
     restart: unless-stopped

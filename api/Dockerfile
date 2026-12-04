@@ -7,10 +7,12 @@ COPY pyproject.toml poetry.lock poetry.toml ./
 RUN poetry install --only main --no-root --no-interaction
 
 FROM python:3.12-slim
-# psql, for the database setup step (docker/migrate.sh).
+# psql, for the database setup step (docker/migrate.sh). yfinance's cache folder is
+# made up front: its threads race to create it otherwise.
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home app
+    && useradd --create-home app \
+    && mkdir -p /home/app/.cache/py-yfinance && chown -R app:app /home/app/.cache
 WORKDIR /srv/api
 COPY --from=build /srv/api/.venv .venv
 ENV PATH=/srv/api/.venv/bin:$PATH PYTHONUNBUFFERED=1

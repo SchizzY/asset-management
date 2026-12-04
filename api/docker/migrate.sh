@@ -14,9 +14,20 @@ SQL
 # As the owner (MIGRATIONS_DATABASE_URL).
 alembic upgrade head
 
+role_exists() {
+  [ -n "$(psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$1'")" ]
+}
+
 # The API's login, once. Tables from later migrations reach it through the
 # default privileges that script sets.
-if [ -z "$(psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'asset_management_app'")" ]; then
+if ! role_exists asset_management_app; then
   psql -q -v ON_ERROR_STOP=1 -v app_password="$DB_APP_PASSWORD" -f scripts/create_app_role.sql
   echo "Created the asset_management_app login."
+fi
+
+# Better Auth's login and its `auth` schema, once. Its tables come next, from the
+# auth-migrate service.
+if ! role_exists asset_management_auth; then
+  psql -q -v ON_ERROR_STOP=1 -v auth_password="$DB_AUTH_PASSWORD" -f scripts/create_auth_role.sql
+  echo "Created the asset_management_auth login."
 fi
