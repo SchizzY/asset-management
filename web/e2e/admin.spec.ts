@@ -9,10 +9,16 @@ import { expect, test, type Page } from "./test";
 // the role is granted and revoked with the same command an operator runs.
 const FULL_STACK = !!process.env.E2E_FULL_STACK;
 
-/** `pnpm admin:<command> [email]`, run the way the package script runs it. */
+/** How to run scripts/admin.mts: as the package script does, or, against docker compose
+ * (CI), inside the web container as the README says:
+ *   E2E_ADMIN_COMMAND="docker compose exec -T web node scripts/admin.mts" */
+const ADMIN_COMMAND = process.env.E2E_ADMIN_COMMAND?.trim().split(/\s+/) ??
+  ["node", "--env-file-if-exists=.env.local", "scripts/admin.mts"];
+
+/** `pnpm admin:<command> [email]`, or the same in Docker (ADMIN_COMMAND). */
 function adminCommand(...args: string[]): { code: number; out: string } {
   try {
-    const out = execFileSync("node", ["--env-file-if-exists=.env.local", "scripts/admin.mts", ...args], {
+    const out = execFileSync(ADMIN_COMMAND[0], [...ADMIN_COMMAND.slice(1), ...args], {
       encoding: "utf8",
       stdio: "pipe",
     });
@@ -23,10 +29,15 @@ function adminCommand(...args: string[]): { code: number; out: string } {
   }
 }
 
-/** Every secret the web server holds, to check none reaches a page. */
+/** Every secret the app holds, to check none reaches a page: from web/.env.local, or
+ * from docker compose's .env when testing against Docker. */
 function secrets(): string[] {
-  const env = existsSync(".env.local") ? parseEnv(readFileSync(".env.local", "utf8")) : {};
-  const fromFile = ["BETTER_AUTH_SECRET", "AUTH_DATABASE_URL", "API_KEY", "STATS_TOKEN"].map((k) => env[k]);
+  const file = [".env.local", "../.env"].find((f) => existsSync(f));
+  const env = file ? parseEnv(readFileSync(file, "utf8")) : {};
+  const fromFile = [
+    "BETTER_AUTH_SECRET", "AUTH_DATABASE_URL", "API_KEY", "STATS_TOKEN", "DATA_MASTER_KEY",
+    "POSTGRES_PASSWORD", "DB_OWNER_PASSWORD", "DB_APP_PASSWORD", "DB_AUTH_PASSWORD",
+  ].map((k) => env[k]);
   const dbPassword = env.AUTH_DATABASE_URL ? new URL(env.AUTH_DATABASE_URL).password : undefined;
   const mock = FULL_STACK ? [] : [MOCK_API.API_KEY, E2E_STATS_TOKEN];
   return [...fromFile, dbPassword, ...mock].filter((s): s is string => !!s && s.length >= 8);

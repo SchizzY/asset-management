@@ -145,6 +145,8 @@ jobs:
         env:
           E2E_FULL_STACK: "1"
           E2E_BASE_URL: http://localhost:3000
+          # admin.spec.ts grants the role as an operator would in Docker.
+          E2E_ADMIN_COMMAND: docker compose exec -T web node scripts/admin.mts
       - name: Collect the app's logs
         if: failure()
         run: docker compose logs --no-color --timestamps > compose-logs.txt

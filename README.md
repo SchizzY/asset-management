@@ -177,7 +177,9 @@ and every push to `main`, in three parallel jobs:
 - **Browser tests:** writes a throwaway `.env` of random values (no OpenRouter key,
   so no AI summary), starts the whole app with `docker compose up --build --wait`,
   and runs every Playwright test against it with `E2E_FULL_STACK=1`: real sign-ups,
-  real submissions, and one customer unable to open another's result. When it
+  real submissions, one customer unable to open another's result, and the admin
+  role granted and revoked with the same `docker compose exec` command an operator
+  uses. When it
   fails, the Playwright report and `docker compose logs` are uploaded as artifacts.
 
 All the tests sign up from one address, so that job sets
