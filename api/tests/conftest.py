@@ -12,6 +12,8 @@ ISSUER = "http://localhost:3000"
 os.environ["AUTH_JWKS_URL"] = "http://127.0.0.1:1/api/auth/jwks"
 os.environ["AUTH_ISSUER"] = ISSUER
 os.environ["AUTH_AUDIENCE"] = "asset-management-api"
+# A fixed test master key (32 bytes, base64). Never a real one.
+os.environ["DATA_MASTER_KEY"] = "dGVzdC1tYXN0ZXIta2V5LW5vdC1mb3ItcmVhbC11c2U="
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -42,14 +44,50 @@ class FakeSession:
     async def commit(self) -> None:
         self.committed = True
 
-    async def get(self, model, key):
+    async def get(self, model, key, **_):
         def pk(o):
-            return getattr(o, "id", None) or getattr(o, "assessment_id", None)
+            return getattr(o, "id", None) or getattr(o, "assessment_id", None) or getattr(o, "user_id", None)
 
         return next((o for o in self.added if isinstance(o, model) and pk(o) == key), None)
 
     async def rollback(self) -> None:
         pass
+
+    def begin_nested(self):
+        session = self
+
+        class _Savepoint:
+            async def __aenter__(self):
+                return session
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return _Savepoint()
+
+    async def execute(self, statement):
+        """Only the erase DELETE is used without a database: drop that user's key."""
+        from models import UserKey
+
+        user = statement.whereclause.right.value
+        self.added = [o for o in self.added if not (isinstance(o, UserKey) and o.user_id == user)]
+
+
+def stored_assessment(session: FakeSession):
+    """The one assessment a FakeSession holds, opened: its locked personal parts merged
+    back with the user's key, as GET does. Columns plus full inputs/scoring/recommendation."""
+    from types import SimpleNamespace
+
+    import config
+    import vault
+    from models import Assessment, UserKey
+
+    [row] = [o for o in session.added if isinstance(o, Assessment)]
+    [key] = [o for o in session.added if isinstance(o, UserKey) and o.user_id == row.user_id]
+    full = vault.open_row(row, config.DATA_KEYS.unwrap(key.user_id, key.wrapped_key, key.key_version))
+    columns = ("id", "created_at", "input_version", "profile", "scoring_version",
+               "recommendation_version", "user_id")
+    return SimpleNamespace(**{c: getattr(row, c) for c in columns}, **full, row=row)
 
 
 @pytest.fixture(autouse=True)

@@ -4,6 +4,7 @@ import pytest
 
 import recommendation
 import scoring
+from conftest import TEST_USER, stored_assessment
 
 def test_hello(client) -> None:
     res = client.get("/")
@@ -16,7 +17,7 @@ def test_create_assessment(client, payload, fake_session) -> None:
     assert res.status_code == 201
     body = res.json()
     assert body["message"] == "assessments"
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     assert body["id"] == str(record.id)
     assert fake_session.committed
     assert record.input_version == 1
@@ -26,9 +27,46 @@ def test_create_assessment(client, payload, fake_session) -> None:
     assert body["reasons"] == scoring.explain(record.scoring)
 
 
+def test_the_row_itself_holds_no_answers_in_plain_text(client, payload, fake_session) -> None:
+    """Crypto-shredding: answers, amounts, age and exclusions only exist locked."""
+    import json
+
+    answers = {**payload, "initialAmount": 98765.43, "monthlyContribution": 1234.56,
+               "exclusions": ["sharia_only"], "notes": "my private note"}
+    assert client.post("/assessments", json=answers).status_code == 201
+    record = stored_assessment(fake_session)
+    row = record.row
+    assert row.inputs == {}
+    assert row.user_id == TEST_USER
+    assert row.personal and row.personal_key_version == 1 and len(row.sealed_sha256) == 32
+    readable = json.dumps([row.inputs, row.scoring, row.recommendation])
+    for secret in ("98765", "1234.56", "sharia_only", "my private note", "capacity_breakdown",
+                   '"age"', str(payload["yearOfBirth"])):
+        assert secret not in readable, secret
+    assert record.inputs == answers  # and all of it comes back with the key
+
+
+def test_erasing_the_key_makes_the_result_not_found(client, payload, fake_session) -> None:
+    created = client.post("/assessments", json=payload).json()
+    assert client.get(f"/assessments/{created['id']}").status_code == 200
+    assert client.delete("/me/data-key").status_code == 204
+    assert client.get(f"/assessments/{created['id']}").status_code == 404
+    assert client.get(f"/assessments/{created['id']}/summary").status_code == 404
+    assert client.delete("/me/data-key").status_code == 204  # idempotent
+
+
+def test_erasing_needs_a_signed_in_user(anon, client) -> None:
+    from auth import current_user
+    from main import app
+
+    assert anon.delete("/me/data-key").status_code == 401  # no API key
+    app.dependency_overrides.pop(current_user)
+    assert client.delete("/me/data-key").status_code == 401  # no token
+
+
 def test_score_is_stored_in_the_same_insert(client, payload, fake_session) -> None:
     client.post("/assessments", json=payload)
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     expected = scoring.score(scoring.Answers.from_inputs(payload), record.created_at.date())
     assert record.scoring == expected.to_record()
 
@@ -36,7 +74,7 @@ def test_score_is_stored_in_the_same_insert(client, payload, fake_session) -> No
 def test_scored_on_server_date_not_client(client, payload, fake_session) -> None:
     before = datetime.now(UTC)
     client.post("/assessments", json=payload)
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     assert before <= record.created_at <= datetime.now(UTC)
     assert record.scoring["as_of"] == record.created_at.date().isoformat()
     assert record.scoring["age"] == record.created_at.year - payload["yearOfBirth"]
@@ -86,7 +124,7 @@ def test_invalid_payload_is_not_stored(client, payload, fake_session) -> None:
 
 def test_portfolio_is_stored_in_the_same_insert(client, payload, fake_session) -> None:
     client.post("/assessments", json=payload)
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     expected = recommendation.recommend(
         record.profile, payload["exclusions"], payload["baseCurrency"],
         payload["initialAmount"], payload["monthlyContribution"],
@@ -101,7 +139,7 @@ def test_portfolio_is_stored_in_the_same_insert(client, payload, fake_session) -
 
 def test_short_horizon_gets_the_cash_heavy_portfolio(client, payload, fake_session) -> None:
     client.post("/assessments", json={**payload, "horizon": "lt_2y"})
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     assert record.profile == "conservative"
     assert record.recommendation["targets_variant"] == "capital_preservation"
     assert record.recommendation["inputs"]["limits"] == ["loss_up_to_15", "prefers_portfolio_b", "short_horizon"]
@@ -115,7 +153,7 @@ def test_get_returns_the_stored_result_with_prices(client, payload, fake_session
     res = client.get(f"/assessments/{created['id']}")
     assert res.status_code == 200
     body = res.json()
-    [record] = fake_session.added
+    record = stored_assessment(fake_session)
     assert body["id"] == created["id"]
     assert body["profile"] == created["profile"] == record.profile
     assert body["reasons"] == created["reasons"]

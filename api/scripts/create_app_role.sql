@@ -18,6 +18,8 @@ GRANT CONNECT ON DATABASE asset-management TO asset_management_app;
 GRANT USAGE ON SCHEMA public TO asset_management_app;
 GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO asset_management_app;
 REVOKE ALL ON alembic_version FROM asset_management_app;  -- migration bookkeeping, not app data
+-- Erasing a customer deletes their data key (migration 0007); nothing else is deletable.
+GRANT DELETE ON user_keys TO asset_management_app;
 -- Tables added by later migrations get the same two rights.
 ALTER DEFAULT PRIVILEGES FOR ROLE asset-management IN SCHEMA public
   GRANT SELECT, INSERT ON TABLES TO asset_management_app;

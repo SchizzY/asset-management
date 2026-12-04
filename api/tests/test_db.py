@@ -50,13 +50,16 @@ RECOMMENDED = (
     ", 'recommendation_v1', "
     "'{\"profile\": \"balanced\", \"version\": \"recommendation_v1\"}'"
 )
+# A locked personal part (migration 0007): stand-in bytes, a format version and a seal.
+LOCKED_COLUMNS = ", personal, personal_key_version, sealed_sha256"
+LOCKED_VALUES = ", '\\x00'::bytea, 1, sha256('test'::bytea)"
 # Owned by whoever the transaction runs as (app.user_id), as the API writes it.
 INSERT_SCORED = text(
     "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring, "
-    "recommendation_version, recommendation, user_id) "
-    "VALUES (gen_random_uuid(), 1, '{\"test\": true}', 'balanced', 'scoring_v1', "
+    "recommendation_version, recommendation, user_id" + LOCKED_COLUMNS + ") "
+    "VALUES (gen_random_uuid(), 1, '{}', 'balanced', 'scoring_v1', "
     "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED
-    + ", current_setting('app.user_id', true)) RETURNING id"
+    + ", current_setting('app.user_id', true)" + LOCKED_VALUES + ") RETURNING id"
 )
 # Users in these tests. USER_A is also who the app runs as (conftest's TEST_USER).
 USER_A = TEST_USER
@@ -146,15 +149,31 @@ async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
         row = (
             await conn.execute(
                 text(
-                    "SELECT created_at, input_version, inputs, profile, scoring_version, scoring, "
-                    "recommendation_version, recommendation, user_id FROM assessments WHERE id = :id"
+                    "SELECT id, created_at, input_version, inputs, profile, scoring_version, scoring, "
+                    "recommendation_version, recommendation, user_id, personal, "
+                    "personal_key_version, sealed_sha256 FROM assessments WHERE id = :id"
                 ),
                 {"id": res.json()["id"]},
             )
         ).mappings().one()
-        return res, {**row, "_get": got}
+        return res, {**row, **await _opened(conn, row), "_stored": row, "_get": got}
 
     return await _in_rolled_back_transaction(work)
+
+
+async def _opened(conn, row) -> dict:
+    """The row's full inputs/scoring/recommendation: its locked part opened with the
+    owner's data key (read from user_keys as that user), exactly as the API does."""
+    import config
+    import vault
+    from models import Assessment
+
+    key_row = (await conn.execute(
+        text("SELECT wrapped_key, key_version FROM user_keys WHERE user_id = :u"), {"u": row["user_id"]}
+    )).one()
+    key = config.DATA_KEYS.unwrap(row["user_id"], key_row.wrapped_key, key_row.key_version)
+    columns = ("id", "user_id", "inputs", "scoring", "recommendation", "personal", "personal_key_version")
+    return vault.open_row(Assessment(**{c: row[c] for c in columns}), key)
 
 
 def test_tests_leave_no_rows_behind(payload) -> None:
@@ -210,8 +229,8 @@ def test_truncate_is_rejected() -> None:
 )
 def test_new_rows_must_carry_a_consistent_score(columns, values) -> None:
     statement = (
-        f"INSERT INTO assessments (id, input_version, inputs, user_id{columns}) "
-        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{values})"
+        f"INSERT INTO assessments (id, input_version, inputs, user_id{LOCKED_COLUMNS}{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{LOCKED_VALUES}{values})"
     )
 
     async def work(conn):
@@ -225,7 +244,8 @@ def test_post_stores_score_with_answers(payload) -> None:
     res, row = run(_post_and_read_back(payload))
     assert res.status_code == 201
     body = res.json()
-    assert row["inputs"] == payload
+    assert row["inputs"] == payload  # opened with the user's key
+    assert row["_stored"]["inputs"] == {}  # stored: only locked
     assert row["user_id"] == TEST_USER  # the signed-in user, from the token
     assert row["profile"] == body["profile"] == row["scoring"]["profile"]
     assert row["scoring_version"] == body["scoringVersion"] == scoring.VERSION
@@ -312,8 +332,8 @@ SCORED_VALUES = ", 'balanced', 'scoring_v1', '{\"profile\": \"balanced\", \"vers
 )
 def test_new_rows_must_carry_a_consistent_portfolio(columns, values) -> None:
     statement = (
-        f"INSERT INTO assessments (id, input_version, inputs, user_id{SCORED_COLUMNS}{columns}) "
-        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{SCORED_VALUES}{values})"
+        f"INSERT INTO assessments (id, input_version, inputs, user_id{LOCKED_COLUMNS}{SCORED_COLUMNS}{columns}) "
+        f"VALUES (gen_random_uuid(), 1, '{{}}', '{USER_A}'{LOCKED_VALUES}{SCORED_VALUES}{values})"
     )
 
     async def work(conn):
@@ -650,9 +670,10 @@ def test_with_no_user_set_every_query_returns_nothing() -> None:
 
 INSERT_FOR = (
     "INSERT INTO assessments (id, input_version, inputs, profile, scoring_version, scoring, "
-    "recommendation_version, recommendation, user_id) "
+    "recommendation_version, recommendation, user_id" + LOCKED_COLUMNS + ") "
     "VALUES (gen_random_uuid(), 1, '{}', 'balanced', 'scoring_v1', "
-    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED + ", :owner)"
+    "'{\"profile\": \"balanced\", \"version\": \"scoring_v1\"}'" + RECOMMENDED + ", :owner"
+    + LOCKED_VALUES + ")"
 )
 
 
@@ -804,3 +825,235 @@ def test_the_api_login_cannot_switch_row_level_security_off() -> None:
     disable, policy, off = run(_in_rolled_back_transaction(work))
     assert "must be owner" in disable and "must be owner" in policy
     assert "row-level security" in off, off
+
+
+# --- migration 0007: personal answers locked per customer; erasure (crypto-shredding) -------
+
+
+@pytest.mark.parametrize(
+    "inputs, locked_columns, locked_values",
+    [
+        ('{"yearOfBirth": 1977}', LOCKED_COLUMNS, LOCKED_VALUES),  # answers in plain text
+        ("'{}'", "", ""),  # nothing locked at all
+        ("'{}'", ", personal, personal_key_version", ", '\\x00'::bytea, 1"),  # no seal
+        ("'{}'", ", personal, sealed_sha256", ", '\\x00'::bytea, sha256('x'::bytea)"),  # no format
+        ("'{}'", LOCKED_COLUMNS, ", '\\x00'::bytea, 1, '\\x00'::bytea"),  # not a sha256
+    ],
+)
+def test_new_rows_must_keep_answers_locked(inputs, locked_columns, locked_values) -> None:
+    inputs = inputs if inputs.startswith("'") else f"'{inputs}'"
+    statement = (
+        f"INSERT INTO assessments (id, input_version, inputs, user_id{locked_columns}{SCORED_COLUMNS}) "
+        f"VALUES (gen_random_uuid(), 1, {inputs}, '{USER_A}'{locked_values}{SCORED_VALUES})"
+    )
+
+    async def work(conn):
+        return await _try(conn, statement)
+
+    assert "assessments_personal_locked" in run(_in_rolled_back_transaction(work, OWNER_URL))
+
+
+INSERT_KEY = "INSERT INTO user_keys (user_id, wrapped_key, key_version) VALUES (:u, '\\x01', 1)"
+
+
+@needs_app_role
+def test_a_user_cannot_read_add_or_delete_another_users_key() -> None:
+    async def work(conn):
+        await conn.execute(text(INSERT_KEY), {"u": USER_A})  # as A
+        await as_user(conn, USER_B)
+        read = (await conn.execute(text("SELECT count(*) FROM user_keys"))).scalar_one()
+        deleted = (await conn.execute(text("DELETE FROM user_keys WHERE user_id = :u"),
+                                      {"u": USER_A})).rowcount
+        added = await _try(conn, INSERT_KEY, {"u": USER_A})
+        updated = await _try(conn, "UPDATE user_keys SET key_version = 2")
+        await as_user(conn, USER_A)
+        still = (await conn.execute(text("SELECT count(*) FROM user_keys"))).scalar_one()
+        return read, deleted, added, updated, still
+
+    read, deleted, added, updated, still = run(_in_rolled_back_transaction(work))
+    assert (read, deleted, still) == (0, 0, 1)
+    assert "row-level security" in added, added
+    assert "permission denied" in updated, updated
+
+
+@needs_app_role
+def test_the_api_login_can_delete_only_from_user_keys() -> None:
+    async def work(conn):
+        row = (await conn.execute(INSERT_SCORED)).scalar_one()
+        await conn.execute(text(INSERT_KEY), {"u": USER_A})
+        own_key = (await conn.execute(text("DELETE FROM user_keys"))).rowcount
+        assessment = await _try(conn, "DELETE FROM assessments WHERE id = :id", {"id": row})
+        return own_key, assessment
+
+    own_key, assessment = run(_in_rolled_back_transaction(work))
+    assert own_key == 1
+    assert "permission denied" in assessment
+
+
+def _seal_of(row) -> bytes:
+    import personal
+
+    return personal.sealed_sha256(
+        str(row["id"]), row["user_id"], row["inputs"], row["scoring"], row["recommendation"],
+        bytes(row["personal"]),
+    )
+
+
+def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) -> None:
+    """Sign-up -> submit -> summary -> erase, through the app as user A, then:
+    - GET of the result and its summary are 404;
+    - the row is still there, byte for byte (seal), with profile, versions, scores,
+      limits and funds readable, and both NOT VALID checks still true of it;
+    - the customer's data key is gone, so the locked part can't be opened;
+    - the summary row is untouched;
+    - the stats count the submission the same before and after.
+
+    Runs as the owner with row-level security forced on, so the app sees exactly what
+    the API login would, and the owner can then look at everything (rolled back)."""
+    from datetime import UTC, datetime
+
+    import db
+    import events
+    import stats
+    import summary
+    from conftest import REAL_INSERT
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    async def fake_generate(_facts):
+        return "A Moderately conservative mix."
+
+    monkeypatch.setattr(summary, "generate", fake_generate)
+    monkeypatch.setattr(summary, "check", lambda text, given: None)
+    since = datetime.now(UTC)
+
+    async def work(conn):
+        for table in ("assessments", "assessment_summaries", "user_keys"):
+            await conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
+        # Events written for real, into this transaction.
+        monkeypatch.setattr(events, "_insert", REAL_INSERT)
+        monkeypatch.setattr(db, "SessionLocal",
+                            async_sessionmaker(bind=conn, join_transaction_mode="create_savepoint"))
+
+        def session_for(user):
+            s = AsyncSession(bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False)
+            scope_to_user(s, user)
+            return s
+
+        async def call(method, path, **kw):
+            s = session_for(USER_A)
+
+            async def real_session():
+                yield s
+
+            app.dependency_overrides[get_session] = real_session
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://localhost",
+                                         headers={"X-API-Key": API_KEY}) as client:
+                res = await client.request(method, path, **kw)
+            await s.close()
+            return res
+
+        created = (await call("POST", "/assessments", json=payload)).json()
+        path = f"/assessments/{created['id']}"
+        before = [(await call("GET", path)).status_code, (await call("GET", f"{path}/summary")).json()]
+
+        async def counts():
+            s = AsyncSession(bind=conn, join_transaction_mode="create_savepoint")
+            out = await stats.compute(s, since)
+            await s.close()
+            return out["submissions"], out["profiles"]
+
+        await as_user(conn, USER_A)  # the stats session runs inside the same transaction
+        stats_before = await counts()
+        stored_before = (await conn.execute(
+            text("SELECT * FROM assessments WHERE id = :id"), {"id": created["id"]})).mappings().one()
+        summary_before = (await conn.execute(
+            text("SELECT * FROM assessment_summaries WHERE assessment_id = :id"),
+            {"id": created["id"]})).mappings().one()
+        key_before = (await conn.execute(text("SELECT * FROM user_keys"))).mappings().all()
+
+        erased = await call("DELETE", "/me/data-key")
+        after = [(await call("GET", path)).status_code, (await call("GET", f"{path}/summary")).status_code]
+
+        # Now look as the owner, with nothing hidden.
+        for table in ("assessments", "assessment_summaries", "user_keys"):
+            await conn.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
+        stored_after = (await conn.execute(
+            text("SELECT * FROM assessments WHERE id = :id"), {"id": created["id"]})).mappings().one()
+        summary_after = (await conn.execute(
+            text("SELECT * FROM assessment_summaries WHERE assessment_id = :id"),
+            {"id": created["id"]})).mappings().one()
+        keys_after = (await conn.execute(
+            text("SELECT count(*) FROM user_keys WHERE user_id = :u"), {"u": USER_A})).scalar_one()
+        checks = (await conn.execute(text(
+            """SELECT
+                 profile IN ('conservative', 'moderately_conservative', 'balanced', 'growth', 'aggressive')
+                   AND scoring->>'profile' = profile AND scoring->>'version' = scoring_version,
+                 recommendation->>'version' = recommendation_version
+                   AND recommendation->>'profile' = profile
+               FROM assessments WHERE id = :id"""), {"id": created["id"]})).one()
+        stats_after = await counts()
+        return (created, before, key_before, stats_before, stored_before, summary_before, erased,
+                after, stored_after, summary_after, keys_after, tuple(checks), stats_after)
+
+    (created, before, key_before, stats_before, stored_before, summary_before, erased, after,
+     stored_after, summary_after, keys_after, checks, stats_after) = run(
+        _in_rolled_back_transaction(work, OWNER_URL))
+
+    assert before[0] == 200 and before[1]["text"] == "A Moderately conservative mix."
+    assert len(key_before) == 1
+    assert erased.status_code == 204
+    assert after == [404, 404]  # the customer (or anyone with a token) can't open it
+
+    assert dict(stored_after) == dict(stored_before)  # the row never changed
+    assert bytes(stored_after["sealed_sha256"]) == _seal_of(stored_after)  # provably so
+    assert keys_after == 0
+    # Readable without any key: what audit and statistics need.
+    assert stored_after["profile"] == created["profile"]
+    assert stored_after["scoring"]["binding_limit"]["code"] == created["bindingLimit"]["code"]
+    assert scoring.explain(stored_after["scoring"]) == created["reasons"]
+    assert [ln["ticker"] for ln in stored_after["recommendation"]["lines"]]
+    assert stored_after["inputs"] == {} and "age" not in stored_after["scoring"]
+    assert checks == (True, True)
+    assert dict(summary_after) == dict(summary_before)
+    assert stats_after == stats_before and stats_after[0] >= 1
+
+
+def test_rotating_the_master_key_rewraps_keys_and_nothing_else() -> None:
+    import base64
+    import importlib.util
+    import secrets
+
+    import crypto
+
+    spec = importlib.util.spec_from_file_location(
+        "rotate_master_key", Path(__file__).resolve().parent.parent / "scripts" / "rotate_master_key.py")
+    rotate_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rotate_module)
+
+    v1 = base64.b64encode(secrets.token_bytes(32)).decode()
+    old = crypto.keyring_from_env({"DATA_MASTER_KEY": v1})
+    new = crypto.keyring_from_env({"DATA_MASTER_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
+                                   "DATA_MASTER_KEY_VERSION": "2", "DATA_MASTER_KEY_V1": v1})
+    data_key = crypto.new_data_key()
+
+    async def work(conn):
+        # Real customers' keys (wrapped under the real master key) out of the way; rolled back.
+        await conn.execute(text("DELETE FROM user_keys"))
+        wrapped, version = old.wrap(USER_A, data_key)
+        await conn.execute(text(
+            "INSERT INTO user_keys (user_id, wrapped_key, key_version) VALUES (:u, :w, :v)"),
+            {"u": USER_A, "w": wrapped, "v": version})
+        row = (await conn.execute(INSERT_SCORED)).scalar_one()
+        before = (await conn.execute(text("SELECT * FROM assessments WHERE id = :id"), {"id": row})).one()
+        n = await rotate_module.rotate(conn, new)
+        again = await rotate_module.rotate(conn, new)
+        key = (await conn.execute(text(
+            "SELECT wrapped_key, key_version FROM user_keys WHERE user_id = :u"), {"u": USER_A})).one()
+        after = (await conn.execute(text("SELECT * FROM assessments WHERE id = :id"), {"id": row})).one()
+        return n, again, key, before == after
+
+    n, again, key, unchanged = run(_in_rolled_back_transaction(work, OWNER_URL))
+    assert (n, again, unchanged) == (1, 0, True)
+    assert key.key_version == 2
+    assert new.unwrap(USER_A, bytes(key.wrapped_key), 2) == data_key

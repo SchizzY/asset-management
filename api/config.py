@@ -5,6 +5,8 @@ Locally these come from api/.env via `uvicorn --env-file .env` (see .env.example
 
 import os
 
+import crypto
+
 
 def _list(name: str, default: str) -> list[str]:
     return [v.strip() for v in os.environ.get(name, default).split(",") if v.strip()]
@@ -70,3 +72,9 @@ if not AUTH_JWKS_URL.startswith(("http://", "https://")) or not AUTH_ISSUER:
         "AUTH_JWKS_URL (the web app's /api/auth/jwks) and AUTH_ISSUER (its BETTER_AUTH_URL) "
         "must be set."
     )
+
+# Crypto-shredding (see crypto.py): DATA_MASTER_KEY locks every customer's data key.
+# Required. If it's lost, every customer's answers become unreadable, so keep it
+# outside the database and its backups. Rotation: DATA_MASTER_KEY_VERSION plus the
+# old key as DATA_MASTER_KEY_V<n>, then scripts/rotate_master_key.py.
+DATA_KEYS = crypto.keyring_from_env()

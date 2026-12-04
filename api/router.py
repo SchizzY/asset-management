@@ -14,6 +14,7 @@ import recommendation
 import scoring
 import stats
 import summary
+import vault
 from auth import current_user
 from db import deadline, get_session, get_unscoped_session
 from models import Assessment, AssessmentSummary
@@ -63,19 +64,25 @@ async def create_assessment(
         limits=[lim.code for lim in result.limits],
     )
     # One INSERT with answers, score and portfolio together; the row is never updated.
-    row = Assessment(
-        created_at=submitted_at,
-        input_version=INPUT_VERSION,
-        inputs=payload.model_dump(mode="json", by_alias=True),
-        profile=result.profile,
-        scoring_version=result.version,
-        scoring=record,
-        recommendation_version=portfolio.version,
-        recommendation=portfolio.to_record(),
-        user_id=user_id,
-    )
-    session.add(row)
+    # The personal parts are locked with the user's own key (vault.py), so erasing
+    # the key later makes them unreadable without touching the row.
+    row_id = uuid.uuid4()
     async with deadline():
+        key = await vault.data_key(session, user_id, create=True)
+        row = Assessment(
+            id=row_id,
+            created_at=submitted_at,
+            input_version=INPUT_VERSION,
+            profile=result.profile,
+            scoring_version=result.version,
+            recommendation_version=portfolio.version,
+            user_id=user_id,
+            **vault.lock_columns(
+                row_id, user_id, key, payload.model_dump(mode="json", by_alias=True),
+                record, portfolio.to_record(),
+            ),
+        )
+        session.add(row)
         await session.commit()
     log.info(
         "stored assessment id=%s input_version=%d scoring=%s recommendation=%s currency=%s",
@@ -137,6 +144,12 @@ async def _load(assessment_id: str, session: AsyncSession) -> AssessmentResult:
         raise NOT_FOUND
     scoring.get_version(row.scoring_version)  # refuses a record no known scorer wrote
     rec = row.recommendation
+    if row.personal is not None:
+        async with deadline():
+            key = await vault.data_key(session, row.user_id, create=False)
+        if key is None:  # erased: the answers can't be read by anyone any more
+            raise NOT_FOUND
+        rec = vault.open_row(row, key)["recommendation"]
     # Prices aren't stored: fetched now, live where possible, snapshot.json otherwise.
     # Never raises; bounded by market_data.MARKET_DATA_TIMEOUT.
     tickers = [ln["ticker"] for ln in rec["lines"] if ln["ticker"]]
@@ -225,6 +238,21 @@ async def get_summary(
     log.info("stored summary id=%s model=%s prompt=%s", result.id, row.model, row.prompt_version)
     note("summary_shown")
     return _summary_out(row)
+
+
+@router.delete("/me/data-key", status_code=status.HTTP_204_NO_CONTENT)
+async def erase_data_key(
+    session: AsyncSession = Depends(get_session), user_id: str = Depends(current_user)
+) -> Response:
+    """Erase the signed-in user (crypto-shredding): delete their data key, so every
+    personal part of their assessments is unreadable for good. The rows themselves
+    are never changed. Called by the web server just before it deletes the login.
+    Idempotent: 204 whether or not there was a key."""
+    async with deadline():
+        await vault.erase(session, user_id)
+        await session.commit()
+    log.info("data key erased")  # no ids: nothing in the logs ties a person to their rows
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
