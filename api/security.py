@@ -24,10 +24,6 @@ BODY_METHODS = {"POST", "PUT", "PATCH"}
 log = logging.getLogger("asset-management.security")
 
 
-class _TooLarge(Exception):
-    pass
-
-
 class HeaderGuardMiddleware:
     def __init__(
         self, app: ASGIApp, *, api_key: str, allowed_origins: list[str], max_body_bytes: int
@@ -50,34 +46,43 @@ class HeaderGuardMiddleware:
             await JSONResponse({"detail": detail}, status_code=status)(scope, receive, send)
             return
 
-        # Content-Length can lie; count the bytes actually received too.
+        if scope["method"] not in BODY_METHODS:
+            await self.app(scope, receive, send)
+            return
+
+        # Content-Length can lie, so read the (small) body here and count the bytes
+        # actually received. Rejecting inside the app instead would surface as a 400:
+        # FastAPI turns any error while reading the body into "error parsing the body".
+        chunks: list[bytes] = []
         received = 0
-        response_started = False
-
-        async def limited_receive() -> Message:
-            nonlocal received
+        more = True
+        while more:
             message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > self.max_body_bytes:
-                    raise _TooLarge
-            return message
-
-        async def tracking_send(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
-        try:
-            await self.app(scope, limited_receive, tracking_send)
-        except _TooLarge:
-            log.warning("rejected %s %s -> 413 body exceeded %d bytes",
-                        scope["method"], scope["path"], self.max_body_bytes)
-            if not response_started:
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            received += len(chunk)
+            if received > self.max_body_bytes:
+                log.warning("rejected %s %s -> 413 body exceeded %d bytes",
+                            scope["method"], scope["path"], self.max_body_bytes)
                 await JSONResponse({"detail": "Request body too large."}, status_code=413)(
                     scope, receive, send
                 )
+                return
+            chunks.append(chunk)
+            more = message.get("more_body", False)
+
+        body = b"".join(chunks)
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
 
     def _check(self, scope: Scope) -> tuple[int, str] | None:
         headers = Headers(scope=scope)

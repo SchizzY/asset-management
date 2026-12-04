@@ -1,13 +1,14 @@
 # Architecture
 
 How a risk-profile assessment flows through Asset Management. GitHub renders these
-diagrams natively. Dashed boxes are planned but not built yet.
+diagrams natively. Scoring is described in [scoring_v2.md](scoring_v2.md) (and
+[scoring.md](scoring.md) for v1), the portfolio in [recommendation.md](recommendation.md).
 
 ## 1. End-to-end flow
 
 ```mermaid
 flowchart TD
-    subgraph FE["Browser: Next.js + React Hook Form"]
+    subgraph FE["Browser: Next.js + React Hook Form + zod"]
         A["Part A: Capacity<br/>age, horizon, amounts, emergency fund,<br/>income, share of net worth, withdrawals"]
         B["Part B: Tolerance<br/>goal, reaction to 20% drop, max loss,<br/>portfolio A/B/C, experience"]
         C["Part C: Constraints<br/>base currency, exclusions, optional notes"]
@@ -17,61 +18,101 @@ flowchart TD
 
     D -->|"POST /api/assessments<br/>(same origin)"| NX
 
-    subgraph NS["Next.js server: route handler"]
-        NX["Check Origin, JSON, size<br/>add secret X-API-Key"]
+    subgraph NS["Next.js server"]
+        NX["Route handler: check Origin, JSON,<br/>read body capped at 16 KB,<br/>add secret X-API-Key"]
+        RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, plus an optional<br/>AI summary streamed in last"]
     end
 
     NX -->|"POST /assessments + X-API-Key"| G
 
     subgraph BE["Backend: FastAPI"]
-        G["Header guard<br/>host, key, origin, size, content type"]
+        G["Header guard<br/>host, key, origin, content type,<br/>body read and size-checked (413)"]
         V["Strict Pydantic validation<br/>(422 logs field names only)"]
-        REC["Write ONE immutable record<br/>6 s deadline"]
-        S["Score capacity + tolerance<br/>S = min(C,T) + 0.25·abs(C − T)<br/>bands + hard caps → profile"]
-        RE["Profile → allocation<br/>pick ETFs, apply exclusions"]
-        MD["Market data<br/>returns, volatility, drawdown"]
-        G --> V --> REC
-        V -.-> S -.-> RE -.-> MD -.-> REC
+        S["scoring_v2<br/>capacity C, tolerance T<br/>S = min(C,T) + ¼·|C − T|<br/>bands + hard limits → profile"]
+        RE["recommendation_v1<br/>profile → sleeve weights,<br/>one ETF per sleeve, exclusions"]
+        REC["Write ONE immutable row<br/>answers + scoring + portfolio<br/>6 s deadline"]
+        GET["GET /assessments/:id<br/>stored row + fund figures"]
+        MD["Market data<br/>1y/3y return, volatility, drawdown<br/>4 s timeout, 15 min cache"]
+        G --> V --> S --> RE --> REC
+        GET --> MD
     end
 
     X["curl / scripts / other sites"] -.->|"401 no key / 403 origin"| G
 
-    U[("universe.json<br/>232 ETFs")] -.-> RE
-    YF{{"yfinance"}} -.->|"works"| MD
-    SN[("snapshot.json")] -.->|"fallback"| MD
+    U[("universe.json<br/>232 ETFs")] --> RE
+    YF{{"yfinance 1.7.0"}} -->|"live"| MD
+    SN[("snapshot.json")] -->|"per-ticker fallback"| MD
 
-    REC --> DB[("Postgres<br/>insert-only, trigger blocks UPDATE/DELETE")]
-    DB -.->|"GET /assessments/:id"| R["Results page<br/>profile, reasons, allocation,<br/>instruments, disclaimer"]
-
-    classDef planned stroke-dasharray: 5 5,color:#888
-    class S,RE,MD,U,YF,SN,R planned
+    REC --> DB[("Postgres<br/>API login: SELECT + INSERT only<br/>triggers block UPDATE/DELETE/TRUNCATE")]
+    RP -->|"GET + X-API-Key"| GET
+    GET --> DB
 ```
+
+Prices are fetched when a result is read, not when it is submitted: a live
+Yahoo call can take several seconds, and the submission must fit its 6 s
+deadline. The stored portfolio never changes; only the figures shown beside it
+are current (or, if Yahoo is unavailable, the snapshot's, labelled as such).
 
 ## 2. A submission over time
 
 ```mermaid
 sequenceDiagram
     actor C as Customer
-    participant UI as Browser (Next.js)
+    participant UI as Browser
     participant NX as Next server
     participant API as FastAPI
     participant DB as Postgres
+    participant Y as yfinance / snapshot
 
     C->>UI: Fill in 3 parts (draft saved in browser)
     C->>UI: Confirm on review screen
     UI->>NX: POST /api/assessments
-    NX->>NX: Origin, content type, size checks
+    NX->>NX: Origin, content type, 16 KB cap
     NX->>API: POST /assessments + X-API-Key
-    API->>API: Header guard, then strict validation
-    Note over API: Planned: score → recommend → market data<br/>(yfinance, snapshot.json fallback)
-    API->>DB: INSERT record (never updated)
+    API->>API: Header guard, strict validation
+    API->>API: Score (scoring_v2), then recommend (recommendation_v1)
+    API->>DB: INSERT one row (never updated)
     DB-->>API: assessment id
-    API-->>NX: 201 + id
-    NX-->>UI: 201 + id
-    UI->>C: Confirmation (results page planned)
+    API-->>NX: 201 + id, profile, reasons
+    NX-->>UI: 201
+    UI->>C: Navigate to /assessments/:id
+    UI->>NX: GET page
+    NX->>API: GET /assessments/:id + X-API-Key
+    API->>DB: SELECT row
+    API->>Y: Figures for the chosen ETFs (4 s, cached 15 min)
+    Y-->>API: live, or snapshot per ticker
+    API-->>NX: profile, reasons, binding limit, portfolio, figures + source
+    NX-->>C: Results page (skeleton while it streams)
 ```
 
-## 3. When the database is down
+## 3. The "In plain words" AI summary
+
+```mermaid
+sequenceDiagram
+    participant RP as Results page
+    participant API as FastAPI
+    participant DB as Postgres
+    participant OR as OpenRouter (Claude Haiku 5.5)
+
+    RP->>API: GET /assessments/:id/summary (after the rest of the page)
+    API->>DB: stored summary for this id?
+    alt already written
+        DB-->>API: text, model, prompt version
+    else first time
+        API->>API: facts from the stored result (no free-text notes)
+        API->>OR: system prompt + facts (25 s limit)
+        OR-->>API: 3 sentences
+        API->>API: check: every number and ticker is in the facts,<br/>no buy/sell or forecast wording, length
+        API->>DB: INSERT once (insert-only, with model, prompt version, facts)
+    end
+    API-->>RP: text, or nothing → the section is left out
+```
+
+The model explains a result that is already final; it can't change the profile
+or the funds. If OpenRouter is down, the key is missing, or the answer fails the
+check, nothing is stored or shown, and a later visit can try again.
+
+## 4. When something is down
 
 ```mermaid
 sequenceDiagram
@@ -92,21 +133,40 @@ sequenceDiagram
     API->>API: log "database unavailable … (ErrorType)"<br/>no URL, no password
     API-->>NX: 503 + Retry-After: 5
     NX-->>UI: 502 "please try again"
-    Note over UI: Answers stay in the saved draft
+    Note over UI: Answers stay in the saved draft; Submit again works
     Note over API,DB: Next request after recovery → 201, no restart
 ```
 
-## 4. What goes into the immutable record
+- **Yahoo down or slow:** each ticker falls back to `snapshot.json`; the page
+  says the figures are saved ones and from when. A failed provider never fails a
+  submission or a result (and is not retried for 60 s).
+- **API down when a result is opened:** the page shows "We couldn't load your
+  result just now" with a Try again button. Unknown ids get a not-found page.
+
+## 5. What goes into the immutable record
 
 ```mermaid
 flowchart LR
-    R["Assessment record<br/>(one row, never changed)"]
-    R --> I["Inputs<br/>raw answers, input_version, created_at"]
-    R -.-> V["Versions<br/>scoring_version (weights, bands, caps),<br/>allocation table, universe"]
-    R -.-> W["Why<br/>points per answer, C, T, S,<br/>band, caps fired"]
-    R -.-> O["Outputs<br/>profile, allocation, ETFs, amounts"]
-    R -.-> D["Market data used<br/>values + source: live or snapshot + timestamp"]
-
-    classDef planned stroke-dasharray: 5 5,color:#888
-    class V,W,O,D planned
+    R["assessments row<br/>(one INSERT, never changed)"]
+    R --> I["Inputs<br/>answers as submitted, input_version,<br/>created_at"]
+    R --> W["scoring (scoring_version)<br/>points per answer, C, T, S, band,<br/>every limit that fired, binding limit,<br/>profile"]
+    R --> O["recommendation (recommendation_version)<br/>targets variant, one line per sleeve:<br/>ETF, weight, amounts, notes,<br/>crypto moved and why, inputs used"]
+    R -.-> D["Not stored: market figures<br/>fetched on read, shown with<br/>source + date"]
 ```
+
+Database checks (added `NOT VALID`, so they bind new rows only) require every
+new row to carry a profile matching its scoring record and a portfolio matching
+its profile. Re-running the same scorer version on the stored inputs gives the
+stored profile; tests check this for both scoring and recommendation.
+
+## 6. Who can change what
+
+- The **API** logs in as `asset_management_app`: `SELECT` and `INSERT` on `assessments`,
+  nothing else (`api/scripts/create_app_role.sql`).
+- **Migrations** run as the table owner (`MIGRATIONS_DATABASE_URL`).
+- Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments or their
+  AI summaries: triggers reject them.
+- The browser never sees the API key; it only talks to the Next server, which
+  adds it.
+- The form and the API validate against the same shared cases
+  (`contracts/assessment-validation.json`), so they accept exactly the same answers.

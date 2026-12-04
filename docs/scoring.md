@@ -1,5 +1,8 @@
 # Risk scoring — `scoring_v1`
 
+> **Superseded for new assessments by [`scoring_v2`](scoring_v2.md).** v1 is kept unchanged so assessments
+> already scored with it can be explained and re-scored exactly.
+
 Code: [`api/scoring.py`](../api/scoring.py). Tests: [`api/tests/test_scoring.py`](../api/tests/test_scoring.py).
 Agreed on 2026-12-03. Changing any number below means a new version (`scoring_v2`), never an edit of v1:
 every stored assessment records the version that produced it.
@@ -55,6 +58,14 @@ Fitted so 22 hand-labelled example customers land where an adviser would put the
 
 `Result.to_record()`: version, final profile, C, T, S, profile by score alone, every limit that fired, the
 binding limit (if it lowered the profile), per-question answer/points/weight, cut-offs, age and the date used.
+
+POST /assessments scores on the server's UTC date (never a client-supplied date) and writes the answers,
+`profile`, `scoring_version` and this record (`scoring` JSONB) in one INSERT; `created_at` is the same instant,
+so `scoring.as_of` equals its UTC date. A database check (migration 0002) rejects any new row missing the score
+or whose `profile`/`scoring_version` columns disagree with the record. To explain a stored assessment, re-run
+`score(Answers.from_inputs(row.inputs), as_of, get_version(row.scoring_version))`: it must reproduce
+`row.scoring` exactly (tested against the real database). `explain(record)` turns a stored record into the
+reasons returned to the customer.
 
 ## Guarantees (tested exhaustively)
 

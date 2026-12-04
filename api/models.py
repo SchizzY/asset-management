@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Integer, func
+from sqlalchemy import DateTime, ForeignKey, Integer, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -23,9 +23,38 @@ class Assessment(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
     # Version of the questionnaire payload shape, so old records stay readable.
     input_version: Mapped[int] = mapped_column(Integer, nullable=False)
     # The validated answers exactly as accepted (camelCase keys, as submitted).
     inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Written in the same INSERT as the answers (see migration 0002). Null only on
+    # rows stored before scoring existed, which can never be backfilled.
+    profile: Mapped[str | None] = mapped_column(Text)
+    scoring_version: Mapped[str | None] = mapped_column(Text)
+    # scoring.Result.to_record(): every number and limit behind the profile.
+    scoring: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Same INSERT again (migration 0003). recommendation.Recommendation.to_record(),
+    # without market data: prices are fetched when the result is read.
+    recommendation_version: Mapped[str | None] = mapped_column(Text)
+    recommendation: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class AssessmentSummary(Base):
+    """The "In plain words" AI summary: written once, the first time a result is
+    opened, then never changed (migration 0004). See summary.py."""
+
+    __tablename__ = "assessment_summaries"
+
+    assessment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assessments.id"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    prompt_version: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    # Exactly what the model was given: the summary can only use these facts.
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)

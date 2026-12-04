@@ -1,4 +1,4 @@
-// Questionnaire fields and options, transcribed from the brief (README.md, Stage 1).
+// Questionnaire fields and options, transcribed from the brief (docs/brief.md, Stage 1).
 // Values are stable machine ids: they are what gets stored and scored.
 // Labels are display copy and can be reworded freely without touching scoring.
 

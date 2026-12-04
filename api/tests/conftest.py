@@ -25,11 +25,18 @@ class FakeSession:
         self.committed = False
 
     def add(self, obj) -> None:
-        obj.id = obj.id or uuid.uuid4()
+        if hasattr(type(obj), "id"):
+            obj.id = obj.id or uuid.uuid4()
         self.added.append(obj)
 
     async def commit(self) -> None:
         self.committed = True
+
+    async def get(self, model, key):
+        def pk(o):
+            return getattr(o, "id", None) or getattr(o, "assessment_id", None)
+
+        return next((o for o in self.added if isinstance(o, model) and pk(o) == key), None)
 
     async def rollback(self) -> None:
         pass
@@ -45,6 +52,23 @@ def fake_session():
     app.dependency_overrides[get_session] = override
     yield session
     app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.fixture(autouse=True)
+def no_network_prices(request, monkeypatch):
+    """API tests never call Yahoo: prices come from snapshot.json, as when it's down.
+    test_market_data.py tests get_metrics itself, with its own fakes."""
+    import market_data
+
+    if request.module.__name__.endswith("test_market_data"):
+        return
+
+    async def snapshot_only(tickers):
+        md = market_data
+        by_ticker = {t: md.from_snapshot(t, "provider_cooldown") for t in dict.fromkeys(tickers)}
+        return md.MarketData(md._overall(by_ticker), md._now(), md._snapshot()[0], by_ticker)
+
+    monkeypatch.setattr(market_data, "get_metrics", snapshot_only)
 
 
 @pytest.fixture

@@ -1,13 +1,14 @@
-"""Inbound payload for POST /assessments.
+"""Payload and response for POST /assessments.
 
-Mirrors the frontend's zod schema and `toSubmission()` in
+The payload mirrors the frontend's zod schema and `toSubmission()` in
 web/src/lib/questionnaire/schema.ts, but trusts none of it: every field is
 re-validated here. Option values must match web/src/lib/questionnaire/options.ts.
 """
 
 import math
 import re
-from datetime import date
+import uuid
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -125,3 +126,92 @@ class AssessmentRequest(BaseModel):
         if _CONTROL.search(v):
             raise ValueError("contains control characters")
         return v.strip() or None
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, validate_by_name=True, frozen=True)
+
+
+class BindingLimit(_Out):
+    code: str
+    max_profile: str
+    reason: str
+
+
+class AssessmentCreated(_Out):
+    """Response to POST /assessments. The full explanation is in the stored record."""
+
+    id: uuid.UUID
+    message: str = "assessments"
+    profile: str
+    scoring_version: str
+    # The hard limit that lowered the profile, if one did.
+    binding_limit: BindingLimit | None
+    reasons: list[str]
+
+
+class Holding(_Out):
+    """One line of the portfolio. ticker None: held as plain cash, no fund."""
+
+    sleeve: str
+    weight: float
+    ticker: str | None
+    name: str | None
+    expense_ratio_pct: float | None
+    filled_from: str
+    notes: list[str]
+    initial_amount: float
+    monthly_amount: float
+
+
+class Portfolio(_Out):
+    version: str
+    base_currency: str
+    exclusions: list[str]
+    targets_variant: str
+    crypto_moved_by: list[str]
+    fx_note: str
+    universe_as_of: str
+    lines: list[Holding]
+
+
+class Metrics(_Out):
+    source: str  # live | snapshot | unavailable
+    reason: str | None
+    last_close: float | None
+    last_close_date: str | None
+    # Explicit aliases: to_camel would give "return1YPct".
+    return_1y_pct: float | None = Field(alias="return1yPct")
+    return_3y_annualised_pct: float | None = Field(alias="return3yAnnualisedPct")
+    volatility_1y_pct: float | None = Field(alias="volatility1yPct")
+    max_drawdown_3y_pct: float | None = Field(alias="maxDrawdown3yPct")
+    notes: list[str]
+
+
+class MarketDataOut(_Out):
+    source: str  # live | snapshot | mixed | unavailable
+    fetched_at: str
+    snapshot_as_of: str | None
+    by_ticker: dict[str, Metrics]
+
+
+class AssessmentResult(_Out):
+    """Response to GET /assessments/{id}: the stored result, plus prices fetched now."""
+
+    id: uuid.UUID
+    created_at: datetime
+    profile: str
+    scoring_version: str
+    binding_limit: BindingLimit | None
+    reasons: list[str]
+    portfolio: Portfolio
+    market_data: MarketDataOut
+
+
+class SummaryOut(_Out):
+    """Response to GET /assessments/{id}/summary. text None: no summary to show."""
+
+    text: str | None = None
+    model: str | None = None
+    prompt_version: str | None = None
+    created_at: datetime | None = None

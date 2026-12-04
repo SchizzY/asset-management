@@ -21,6 +21,25 @@ function isSameOrigin(request: Request): boolean {
   }
 }
 
+/** The body as text, or null as soon as it passes `limit` bytes. */
+async function readCapped(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 export async function POST(request: Request) {
   const apiUrl = process.env.API_URL;
   const apiKey = process.env.API_KEY;
@@ -38,10 +57,10 @@ export async function POST(request: Request) {
 
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_BODY_BYTES) return error(413, "Request body too large.");
-  const body = await request.text();
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) {
-    return error(413, "Request body too large.");
-  }
+  // Content-Length can be missing or wrong, so count while reading and stop early
+  // instead of buffering whatever the client sends.
+  const body = await readCapped(request, MAX_BODY_BYTES);
+  if (body === null) return error(413, "Request body too large.");
 
   let upstream: Response;
   try {

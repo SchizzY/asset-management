@@ -80,7 +80,7 @@ def test_lying_content_length(client) -> None:
     # Declares a small body but sends a large one.
     body = b'{"notes": "' + b"x" * 20_000 + b'"}'
     res = raw_post(client, body, {"Content-Type": "application/json", "Content-Length": "10"})
-    assert res.status_code in (400, 413)
+    assert res.status_code == 413
 
 
 def test_invalid_content_length(client) -> None:
