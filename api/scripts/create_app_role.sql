@@ -11,7 +11,8 @@
 CREATE ROLE asset_management_app LOGIN PASSWORD :'app_password';
 GRANT CONNECT ON DATABASE asset-management TO asset_management_app;
 GRANT USAGE ON SCHEMA public TO asset_management_app;
-GRANT SELECT, INSERT ON assessments TO asset_management_app;
+GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO asset_management_app;
+REVOKE ALL ON alembic_version FROM asset_management_app;  -- migration bookkeeping, not app data
 -- Tables added by later migrations get the same two rights.
 ALTER DEFAULT PRIVILEGES FOR ROLE asset-management IN SCHEMA public
   GRANT SELECT, INSERT ON TABLES TO asset_management_app;

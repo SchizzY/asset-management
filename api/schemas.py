@@ -206,3 +206,12 @@ class AssessmentResult(_Out):
     reasons: list[str]
     portfolio: Portfolio
     market_data: MarketDataOut
+
+
+class SummaryOut(_Out):
+    """Response to GET /assessments/{id}/summary. text None: no summary to show."""
+
+    text: str | None = None
+    model: str | None = None
+    prompt_version: str | None = None
+    created_at: datetime | None = None

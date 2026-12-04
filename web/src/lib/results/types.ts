@@ -61,3 +61,11 @@ export type AssessmentResult = {
   portfolio: Portfolio;
   marketData: MarketData;
 };
+
+/** GET /assessments/{id}/summary. text null: there's no AI summary to show. */
+export type Summary = {
+  text: string | null;
+  model: string | null;
+  promptVersion: string | null;
+  createdAt: string | null;
+};

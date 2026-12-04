@@ -2,7 +2,7 @@
 // The results page calls FastAPI directly from the server, the same way the POST
 // route handler does, so the key never reaches the browser.
 
-import type { AssessmentResult } from "./types";
+import type { AssessmentResult, Summary } from "./types";
 
 const UPSTREAM_TIMEOUT_MS = 10_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,4 +41,29 @@ export async function getAssessment(id: string): Promise<Lookup> {
     throw new ResultUnavailable(`status ${res.status}`);
   }
   return { kind: "found", result: (await res.json()) as AssessmentResult };
+}
+
+// Writing a summary calls an AI model (up to ~25 s on the API side) the first time.
+const SUMMARY_TIMEOUT_MS = 35_000;
+
+/** The "In plain words" AI summary, or null if there isn't one. Never throws: the
+ * section is optional and the rest of the page already says everything. */
+export async function getSummary(id: string): Promise<Summary | null> {
+  if (typeof window !== "undefined") throw new Error("getSummary is server-only");
+  const apiUrl = process.env.API_URL;
+  const apiKey = process.env.API_KEY;
+  if (!UUID.test(id) || !apiUrl || !apiKey) return null;
+  try {
+    const res = await fetch(`${apiUrl}/assessments/${encodeURIComponent(id)}/summary`, {
+      headers: { "X-API-Key": apiKey },
+      cache: "no-store",
+      signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const summary = (await res.json()) as Summary;
+    return summary.text ? summary : null;
+  } catch (e) {
+    console.error("Summary unavailable:", e);
+    return null;
+  }
 }

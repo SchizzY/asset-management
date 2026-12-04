@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { getAssessment } from "@/lib/results/api";
 import {
   ASSET_CLASS,
@@ -18,6 +19,7 @@ import {
   type AssetClass,
 } from "@/lib/results/copy";
 import type { AssessmentResult, Holding, Metrics, Profile } from "@/lib/results/types";
+import { AiSummary, AiSummarySkeleton } from "./ai-summary";
 import { StartAgain } from "./start-again";
 
 export async function Result({ params }: { params: Promise<{ id: string }> }) {
@@ -33,6 +35,9 @@ export async function Result({ params }: { params: Promise<{ id: string }> }) {
       <Allocation r={r} />
       <Holdings r={r} />
       <Notices r={r} />
+      <Suspense fallback={<AiSummarySkeleton />}>
+        <AiSummary params={params} />
+      </Suspense>
       <section className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-8">
         <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">
           Assessed {day(r.createdAt)} · scoring {r.scoringVersion} · portfolio {r.portfolio.version}{" "}

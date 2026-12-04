@@ -20,7 +20,7 @@ flowchart TD
 
     subgraph NS["Next.js server"]
         NX["Route handler: check Origin, JSON,<br/>read body capped at 16 KB,<br/>add secret X-API-Key"]
-        RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, no LLM"]
+        RP["Results page /assessments/:id<br/>server-rendered; fixed copy keyed<br/>by stored codes, plus an optional<br/>AI summary streamed in last"]
     end
 
     NX -->|"POST /assessments + X-API-Key"| G
@@ -85,7 +85,34 @@ sequenceDiagram
     NX-->>C: Results page (skeleton while it streams)
 ```
 
-## 3. When something is down
+## 3. The "In plain words" AI summary
+
+```mermaid
+sequenceDiagram
+    participant RP as Results page
+    participant API as FastAPI
+    participant DB as Postgres
+    participant OR as OpenRouter (Claude Haiku 5.5)
+
+    RP->>API: GET /assessments/:id/summary (after the rest of the page)
+    API->>DB: stored summary for this id?
+    alt already written
+        DB-->>API: text, model, prompt version
+    else first time
+        API->>API: facts from the stored result (no free-text notes)
+        API->>OR: system prompt + facts (25 s limit)
+        OR-->>API: 3 sentences
+        API->>API: check: every number and ticker is in the facts,<br/>no buy/sell or forecast wording, length
+        API->>DB: INSERT once (insert-only, with model, prompt version, facts)
+    end
+    API-->>RP: text, or nothing → the section is left out
+```
+
+The model explains a result that is already final; it can't change the profile
+or the funds. If OpenRouter is down, the key is missing, or the answer fails the
+check, nothing is stored or shown, and a later visit can try again.
+
+## 4. When something is down
 
 ```mermaid
 sequenceDiagram
@@ -116,7 +143,7 @@ sequenceDiagram
 - **API down when a result is opened:** the page shows "We couldn't load your
   result just now" with a Try again button. Unknown ids get a not-found page.
 
-## 4. What goes into the immutable record
+## 5. What goes into the immutable record
 
 ```mermaid
 flowchart LR
@@ -132,12 +159,13 @@ new row to carry a profile matching its scoring record and a portfolio matching
 its profile. Re-running the same scorer version on the stored inputs gives the
 stored profile; tests check this for both scoring and recommendation.
 
-## 5. Who can change what
+## 6. Who can change what
 
 - The **API** logs in as `asset_management_app`: `SELECT` and `INSERT` on `assessments`,
   nothing else (`api/scripts/create_app_role.sql`).
 - **Migrations** run as the table owner (`MIGRATIONS_DATABASE_URL`).
-- Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE`: triggers reject them.
+- Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments or their
+  AI summaries: triggers reject them.
 - The browser never sees the API key; it only talks to the Next server, which
   adds it.
 - The form and the API validate against the same shared cases

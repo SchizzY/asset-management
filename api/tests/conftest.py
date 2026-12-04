@@ -25,14 +25,18 @@ class FakeSession:
         self.committed = False
 
     def add(self, obj) -> None:
-        obj.id = obj.id or uuid.uuid4()
+        if hasattr(type(obj), "id"):
+            obj.id = obj.id or uuid.uuid4()
         self.added.append(obj)
 
     async def commit(self) -> None:
         self.committed = True
 
     async def get(self, model, key):
-        return next((o for o in self.added if isinstance(o, model) and o.id == key), None)
+        def pk(o):
+            return getattr(o, "id", None) or getattr(o, "assessment_id", None)
+
+        return next((o for o in self.added if isinstance(o, model) and pk(o) == key), None)
 
     async def rollback(self) -> None:
         pass

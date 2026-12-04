@@ -3,13 +3,15 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import market_data
 import recommendation
 import scoring
+import summary
 from db import deadline, get_session
-from models import Assessment
+from models import Assessment, AssessmentSummary
 from schemas import (
     INPUT_VERSION,
     AssessmentCreated,
@@ -18,6 +20,7 @@ from schemas import (
     Holding,
     MarketDataOut,
     Portfolio,
+    SummaryOut,
 )
 
 log = logging.getLogger("asset-management.assessments")
@@ -104,10 +107,8 @@ def _portfolio(rec: dict) -> Portfolio:
     )
 
 
-@router.get("/assessments/{assessment_id}")
-async def get_assessment(
-    assessment_id: str, session: AsyncSession = Depends(get_session)
-) -> AssessmentResult:
+async def _load(assessment_id: str, session: AsyncSession) -> AssessmentResult:
+    """The stored result plus fund figures fetched now; 404 if there's nothing to show."""
     try:
         key = uuid.UUID(assessment_id)
     except ValueError:
@@ -133,3 +134,62 @@ async def get_assessment(
         portfolio=_portfolio(rec),
         market_data=MarketDataOut.model_validate(prices.to_record()),
     )
+
+
+@router.get("/assessments/{assessment_id}")
+async def get_assessment(
+    assessment_id: str, session: AsyncSession = Depends(get_session)
+) -> AssessmentResult:
+    return await _load(assessment_id, session)
+
+
+def _summary_out(row: AssessmentSummary) -> SummaryOut:
+    return SummaryOut(
+        text=row.text, model=row.model, prompt_version=row.prompt_version, created_at=row.created_at
+    )
+
+
+@router.get("/assessments/{assessment_id}/summary")
+async def get_summary(
+    assessment_id: str, session: AsyncSession = Depends(get_session)
+) -> SummaryOut:
+    """The "In plain words" AI summary: the stored one, or written now and stored.
+
+    text is null when there is none to show (model unavailable, or its answer
+    failed summary.check); nothing is stored then, so a later visit can try again.
+    """
+    result = await _load(assessment_id, session)
+    async with deadline():
+        stored = await session.get(AssessmentSummary, result.id)
+    if stored is not None:
+        return _summary_out(stored)
+
+    given = summary.facts(result)
+    text = await summary.generate(given)  # bounded by summary.TIMEOUT_S, never raises
+    if text is None:
+        return SummaryOut()
+    problem = summary.check(text, given)
+    if problem:
+        log.warning("summary rejected for id=%s: %s", result.id, problem)
+        return SummaryOut()
+
+    row = AssessmentSummary(
+        assessment_id=result.id,
+        created_at=datetime.now(UTC),
+        prompt_version=summary.PROMPT_VERSION,
+        model=summary.MODEL,
+        facts=given,
+        text=text,
+    )
+    session.add(row)
+    try:
+        async with deadline():
+            await session.commit()
+    except IntegrityError:
+        # Opened twice at once and the other request stored first: show that one.
+        await session.rollback()
+        async with deadline():
+            stored = await session.get(AssessmentSummary, result.id)
+        return _summary_out(stored) if stored else SummaryOut()
+    log.info("stored summary id=%s model=%s prompt=%s", result.id, row.model, row.prompt_version)
+    return _summary_out(row)

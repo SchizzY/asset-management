@@ -168,7 +168,11 @@ def test_delete_is_rejected() -> None:
 
 def test_truncate_is_rejected() -> None:
     err = run(_insert_then("TRUNCATE assessments"))
-    assert "immutable" in err and "TRUNCATE" in err
+    # Refused either way: the summaries table's foreign key blocks a plain TRUNCATE
+    # before the trigger runs, and the trigger blocks the CASCADE form.
+    assert "foreign key" in err or ("immutable" in err and "TRUNCATE" in err), err
+    err = run(_insert_then("TRUNCATE assessments CASCADE"))
+    assert "immutable" in err and "TRUNCATE" in err, err
 
 
 @pytest.mark.parametrize(
@@ -332,3 +336,40 @@ def test_api_login_can_only_read_and_insert(statement) -> None:
     # Without owner rights the API can't even reach the triggers, let alone switch them off.
     err = run(_insert_then(statement, url=URL))
     assert "permission denied" in err or "must be owner" in err, err
+
+
+async def _summary_then(statement: str, url: str | None = None) -> str:
+    """Insert a scored row and its summary, then try `statement` on the summary."""
+
+    async def work(conn):
+        row_id = (await conn.execute(INSERT_SCORED)).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO assessment_summaries (assessment_id, prompt_version, model, facts, text) "
+                "VALUES (:id, 'summary_test', 'test-model', '{}', 'A summary.')"
+            ),
+            {"id": row_id},
+        )
+        return await _try(conn, statement, {"id": row_id})
+
+    return await _in_rolled_back_transaction(work, url or OWNER_URL)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE assessment_summaries SET text = 'Something else.' WHERE assessment_id = :id",
+        "DELETE FROM assessment_summaries WHERE assessment_id = :id",
+        "TRUNCATE assessment_summaries",
+    ],
+)
+def test_a_stored_summary_can_never_change(statement) -> None:
+    err = run(_summary_then(statement))
+    assert "immutable" in err, err
+
+
+@pytest.mark.skipif(not _SEPARATE_APP_ROLE, reason="API logs in as the owner (single DATABASE_URL)")
+def test_api_login_can_add_a_summary_but_not_edit_it() -> None:
+    assert run(_summary_then("SELECT 1", url=URL)) == "allowed"  # insert + read work
+    err = run(_summary_then("UPDATE assessment_summaries SET text = 'x' WHERE assessment_id = :id", url=URL))
+    assert "permission denied" in err, err

@@ -38,6 +38,9 @@ insert, nothing else. For a quick local try you can skip it: point
 cd api && poetry run uvicorn main:app --env-file .env --port 8001
 ```
 
+Optional: add `OPENROUTER_API_KEY` to `api/.env` for the "In plain words" AI
+summary on the results page. Without it, that section simply doesn't appear.
+
 **3. Web** (port 3000):
 
 ```sh
@@ -58,11 +61,13 @@ cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-i
 
 ## What I cut, why, and what's next
 
-- **No LLM.** Every sentence on the results page is fixed copy chosen by codes in
-  the stored record, so the page can't say anything the record doesn't. Next:
-  use an LLM only to read the optional free-text notes and flag ones a human
-  should look at (for example "I need this money for surgery next year"). It
-  would never change the score.
+- **AI explains, it never decides.** The profile and portfolio come from tested,
+  versioned rules. An AI model (via OpenRouter) only writes the optional "In plain
+  words" summary from facts the code already calculated. Every number and fund in
+  it is checked against the result before it's shown, and it's stored once so it
+  never changes. It doesn't read the free-text notes. Next: use it to flag notes a
+  person should look at (for example "I need this money for surgery next year"),
+  never to change the score.
 - **No accounts.** A result is reachable by anyone who has its link (an
   unguessable id). Answers are not tied to a person, and there is no rate
   limiting. Next: sign-in, results tied to the customer, and rate limits on the
