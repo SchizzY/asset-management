@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a PR replaces its run; every commit on main keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web:
@@ -89,7 +90,9 @@ jobs:
           } > .env
       # -rs lists skips; the database tests skip quietly when Postgres is unreachable,
       # which here would be a broken job, not a pass.
-      - run: |
+      # shell: bash adds pipefail, so a failing pytest fails the step despite the tee.
+      - shell: bash
+        run: |
           poetry run pytest -rs | tee pytest.log
           if grep -E "SKIPPED .*(database unreachable|DATABASE_URL not set|dev database not reachable)" pytest.log; then
             echo "::error::The database tests were skipped"; exit 1
