@@ -20,12 +20,13 @@ import {
   money,
   wholeSplit,
   pct,
-  usd,
   portfolioNotices,
+  priceDay,
+  priceText,
   type AssetClass,
   type DisplayLine,
 } from "@/lib/results/copy";
-import type { AssessmentResult, Holding, Metrics, Profile } from "@/lib/results/types";
+import type { AssessmentResult, Holding, Profile } from "@/lib/results/types";
 import { AiSummary, AiSummarySkeleton } from "./ai-summary";
 import { RateLimited } from "./rate-limited";
 import { StartAgain } from "./start-again";
@@ -180,7 +181,7 @@ function Allocation({ r }: { r: AssessmentResult }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           {money(total, cur)}
-          {monthly > 0 && <> + {money(monthly, cur)} a month</>} · average fee{" "}
+          {Math.round(monthly) > 0 && <> + {money(monthly, cur)} a month</>} · average fee{" "}
           {fee.toFixed(2)}% a year
         </p>
       </div>
@@ -213,24 +214,11 @@ function Allocation({ r }: { r: AssessmentResult }) {
 
 // ---------- 4. the funds ----------
 
-/** The day most prices are from, so it can be said once instead of on every row. */
-function priceDay(r: AssessmentResult): string | null {
-  const counts = new Map<string, number>();
-  for (const m of Object.values(r.marketData.byTicker)) {
-    if (m.lastCloseDate) counts.set(m.lastCloseDate, (counts.get(m.lastCloseDate) ?? 0) + 1);
-  }
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-}
-
-/** Price, with its date only when it differs from the one stated above the table. */
-function priceText(m: Metrics | undefined, common: string | null): [string, string | null] {
-  return [usd(m?.lastClose), m?.lastCloseDate && m.lastCloseDate !== common ? day(m.lastCloseDate) : null];
-}
-
 function Holdings({ r }: { r: AssessmentResult }) {
   const cur = r.portfolio.baseCurrency;
   const md = r.marketData.byTicker;
   const common = priceDay(r);
+  const savedOn = r.marketData.snapshotAsOf;
   const merged = mergeLines(r.portfolio.lines);
   // Whole units that add up to the headline; a row whose monthly share rounds to nothing shows none.
   const initial = wholeSplit(merged.map((l) => l.initialAmount));
@@ -310,9 +298,9 @@ function Holdings({ r }: { r: AssessmentResult }) {
                   </td>
                   <td className="py-3 pr-4 text-right tabular-nums">{pct(l.expenseRatioPct)}</td>
                   <td className="py-3 pr-4 text-right tabular-nums">
-                    {l.ticker && priceText(m, common)[0]}
-                    {l.ticker && priceText(m, common)[1] && (
-                      <span className="block text-xs text-muted-foreground">{priceText(m, common)[1]}</span>
+                    {l.ticker && priceText(m, common, savedOn)[0]}
+                    {l.ticker && priceText(m, common, savedOn)[1] && (
+                      <span className="block text-xs text-muted-foreground">{priceText(m, common, savedOn)[1]}</span>
                     )}
                   </td>
                   <td className="py-3 pr-4 text-right tabular-nums">{pct(m?.return1yPct, { sign: true })}</td>
@@ -382,7 +370,7 @@ function HoldingCard({ line: l, r }: { line: DisplayLine; r: AssessmentResult })
   const figures: [string, string][] = l.ticker
     ? [
         ["Fee / yr", pct(l.expenseRatioPct)],
-        ["Price", priceText(m, priceDay(r)).filter(Boolean).join(" on ")],
+        ["Price", priceText(m, priceDay(r), r.marketData.snapshotAsOf).filter(Boolean).join(" on ")],
         ["Last year", pct(m?.return1yPct, { sign: true })],
         ["3 yrs, per yr", young ? "too new" : pct(m?.return3yAnnualisedPct, { sign: true })],
         ["Typical swing", pct(m?.volatility1yPct)],

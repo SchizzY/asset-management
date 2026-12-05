@@ -1,7 +1,7 @@
 // Every customer-facing word on the results page comes from here, keyed by the codes the
 // API stores. Nothing is generated, so the page can't say anything the record doesn't.
 
-import type { AssessmentResult, Holding, Profile } from "./types";
+import type { AssessmentResult, Holding, Metrics, Profile } from "./types";
 
 export const PROFILES: Profile[] = [
   "conservative",
@@ -227,6 +227,28 @@ export function wholeSplit(amounts: number[]): number[] {
   return floors;
 }
 
+/** The day most prices are from, so it can be said once instead of on every row. */
+export function priceDay(r: AssessmentResult): string | null {
+  const counts = new Map<string, number>();
+  for (const m of Object.values(r.marketData.byTicker)) {
+    if (m.lastCloseDate) counts.set(m.lastCloseDate, (counts.get(m.lastCloseDate) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** Price, with its date only when it differs from the one stated above the table. A saved
+ * price carries the saved figures' date, the one the text above gives, not a second one. */
+export function priceText(
+  m: Metrics | undefined,
+  common: string | null,
+  savedOn: string | null,
+): [string, string | null] {
+  const price = usd(m?.lastClose);
+  if (!m?.lastCloseDate || m.lastCloseDate === common) return [price, null];
+  if (m.source === "snapshot" && savedOn) return [price, `${day(savedOn)} (saved)`];
+  return [price, day(m.lastCloseDate)];
+}
+
 /** A fund's share price. Every fund in the list is US-listed, so prices are in dollars. */
 export const usd = (v: number | null | undefined) =>
   v === null || v === undefined
@@ -317,7 +339,7 @@ export function historyLines(r: AssessmentResult): { fall: string; capped: strin
   const cur = r.portfolio.baseCurrency;
   const h = historicalFall(Math.round(shares * 10) / 10);
   const range = (f: (n: number) => string) =>
-    h.low === h.high ? f(h.low) : `${f(h.low)}–${f(h.high)}`;
+    f(h.low) === f(h.high) ? f(h.low) : `${f(h.low)}–${f(h.high)}`;
   // Two significant figures: "about £7,600", "about AED 480". Precision here would mislead.
   const amount = (p: number) => money(Number(((total * p) / 100).toPrecision(2)), cur);
   const by = h.under ? "less than" : "about";
@@ -342,7 +364,8 @@ export function historyLines(r: AssessmentResult): { fall: string; capped: strin
 
 export type DisplayLine = Holding & { covers: string | null };
 
-const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** "Emerging-market shares" → "emerging-market shares", but "US shares" stays. */
+const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 
 /** The stored lines, with any fund that fills more than one part shown once: weights and
  * amounts added up, and a note of the parts it covers. Display only; the record keeps

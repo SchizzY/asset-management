@@ -6,9 +6,10 @@ import {
   historyLines,
   mergeLines,
   money,
+  priceText,
   wholeSplit,
 } from "./copy";
-import type { AssessmentResult, Holding } from "./types";
+import type { AssessmentResult, Holding, Metrics } from "./types";
 
 const line = (over: Partial<Holding>): Holding => ({
   sleeve: "us_equity",
@@ -120,6 +121,11 @@ describe("historyLines", () => {
     expect(plain(historyLines(result({ lines, currency: "AED" })).fall)).toContain("On AED 1,501 that is about AED 480.");
   });
 
+  it("gives one amount, not a range, when both ends round the same", () => {
+    const lines = [line({ weight: 40, initialAmount: 4 }), line({ sleeve: "cash", filledFrom: "cash", ticker: null, weight: 60, initialAmount: 6 })];
+    expect(historyLines(result({ lines })).fall).toContain("On £10 that is about £2.");
+  });
+
   it("says plainly when the accepted loss is smaller than what the mix has fallen", () => {
     const { capped } = historyLines(result({ lines: forty, limit: "loss_up_to_5" }));
     expect(capped).toBe(
@@ -155,6 +161,14 @@ describe("mergeLines", () => {
     expect(rows[1].notes).toEqual(["fallback"]);
     expect(rows[1].covers).toBe("Covers two parts: other developed-market shares 27% and emerging-market shares 9%.");
     expect(rows[0].covers).toBeNull();
+  });
+
+  it("keeps a name like 'US shares' readable in the note", () => {
+    const rows = mergeLines([
+      line({ sleeve: "us_equity", ticker: "VTI", weight: 49 }),
+      line({ sleeve: "crypto", filledFrom: "us_equity", ticker: "VTI", weight: 2, notes: ["fallback"] }),
+    ]);
+    expect(rows[0].covers).toBe("Covers two parts: US shares 49% and bitcoin 2%.");
   });
 
   it("leaves the stored lines alone", () => {
@@ -205,5 +219,23 @@ describe("wholeSplit", () => {
 
   it("leaves amounts that are already whole alone", () => {
     expect(wholeSplit([9600, 4800, 1600])).toEqual([9600, 4800, 1600]);
+  });
+});
+
+describe("priceText", () => {
+  const m = (over: Partial<Metrics>): Metrics => ({
+    source: "live", reason: null, lastClose: 72.31, lastCloseDate: "2026-12-04",
+    return1yPct: null, return3yAnnualisedPct: null, volatility1yPct: null, maxDrawdown3yPct: null, notes: [],
+    ...over,
+  });
+
+  it("gives a price's date only when it differs from the one above the table", () => {
+    expect(priceText(m({}), "2026-12-04", null)).toEqual(["$72.31", null]);
+    expect(priceText(m({ lastCloseDate: "2026-12-03" }), "2026-12-04", null)).toEqual(["$72.31", "3 Dec 2026"]);
+  });
+
+  it("dates a saved price by the saved figures' one date, not a second one", () => {
+    const saved = m({ source: "snapshot", lastCloseDate: "2026-09-15" });
+    expect(priceText(saved, "2026-12-04", "2026-09-16")).toEqual(["$72.31", "16 Sept 2026 (saved)"]);
   });
 });
