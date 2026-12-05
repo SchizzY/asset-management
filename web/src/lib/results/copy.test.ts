@@ -114,6 +114,11 @@ describe("historyLines", () => {
     expect(historyLines(result({ lines, currency: "USD" })).fall).toContain("On US$10,000 that is about US$3,200.");
   });
 
+  it("rounds the amount sensibly for small starting amounts", () => {
+    const lines = [line({ weight: 90, initialAmount: 1350.9 }), line({ sleeve: "cash", filledFrom: "cash", ticker: null, weight: 10, initialAmount: 150.1 })];
+    expect(plain(historyLines(result({ lines, currency: "AED" })).fall)).toContain("On AED 1,501 that is about AED 480.");
+  });
+
   it("says plainly when the accepted loss is smaller than what the mix has fallen", () => {
     const { capped } = historyLines(result({ lines: forty, limit: "loss_up_to_5" }));
     expect(capped).toBe(

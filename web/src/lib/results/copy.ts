@@ -307,7 +307,8 @@ export function historyLines(r: AssessmentResult): { fall: string; capped: strin
   const h = historicalFall(Math.round(shares * 10) / 10);
   const range = (f: (n: number) => string) =>
     h.low === h.high ? f(h.low) : `${f(h.low)}–${f(h.high)}`;
-  const amount = (p: number) => money(Math.round((total * p) / 100 / 100) * 100, cur);
+  // Two significant figures: "about £7,600", "about AED 480". Precision here would mislead.
+  const amount = (p: number) => money(Number(((total * p) / 100).toPrecision(2)), cur);
   const by = h.under ? "less than" : "about";
   const fall =
     `In the last ten years, stock/bond mixes like this one fell by ${by} ${range((p) => `${p}`)}% at their worst, ` +

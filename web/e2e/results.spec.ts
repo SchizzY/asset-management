@@ -58,6 +58,7 @@ test.describe("full stack", () => {
     await expect(funds.getByText(/Worst fall:/)).toBeVisible();
   });
 
+  // Sharia: one global Islamic fund (UMMA) fills both the developed and emerging parts.
   test("a fund covering two parts is shown once, with amounts in whole units", async ({ page }) => {
     test.setTimeout(120_000);
     await page.goto("/questionnaire");
@@ -80,8 +81,9 @@ test.describe("full stack", () => {
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(funds.getByText("UMMA", { exact: true }).locator("visible=true"), `at ${width}px`).toHaveCount(1);
-      await expect(funds.getByText(/Covers two parts/).locator("visible=true"), `at ${width}px`).toHaveCount(1);
+      const covers = funds.getByText(/Covers two parts: other developed-market shares [\d.]+% and emerging-market shares/);
+      await expect(covers.locator("visible=true"), `at ${width}px`).toHaveCount(1);
     }
-    await expect(page.locator("main")).not.toContainText(/AED\s?[\d,]+\.\d/);
+    await expect(page.locator("article")).not.toContainText(/AED\s?[\d,]+\.\d/);
   });
 });
