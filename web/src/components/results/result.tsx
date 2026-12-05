@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getAssessment } from "@/lib/results/api";
 import { signInHref } from "@/lib/safe-next";
+import { NOT_ADVICE } from "@/components/site-header";
 import {
   ASSET_CLASS,
   PROFILES,
@@ -11,13 +12,17 @@ import {
   assetClass,
   dataSourceLine,
   day,
+  FIGURE_MEANS,
+  historyLines,
   LIMIT_WHY,
   lineNotes,
+  mergeLines,
   money,
   pct,
   usd,
   portfolioNotices,
   type AssetClass,
+  type DisplayLine,
 } from "@/lib/results/copy";
 import type { AssessmentResult, Holding, Metrics, Profile } from "@/lib/results/types";
 import { AiSummary, AiSummarySkeleton } from "./ai-summary";
@@ -67,6 +72,10 @@ function ProfileHeader({ r }: { r: AssessmentResult }) {
       </h1>
       <p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">
         {PROFILE_SUMMARY[r.profile]}
+      </p>
+      <p className="mt-4 text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{NOT_ADVICE}</span> Nothing here is a
+        recommendation to buy or sell.
       </p>
       <ProfileScale profile={r.profile} />
     </section>
@@ -161,6 +170,7 @@ function Allocation({ r }: { r: AssessmentResult }) {
   const monthly = r.portfolio.lines.reduce((s, l) => s + l.monthlyAmount, 0);
   const fee = r.portfolio.lines.reduce((s, l) => s + (l.weight * (l.expenseRatioPct ?? 0)) / 100, 0);
   const cur = r.portfolio.baseCurrency;
+  const history = historyLines(r);
   return (
     <section className="border-t border-foreground py-10" aria-labelledby="mix">
       <div className="mb-6 flex flex-wrap items-baseline justify-between gap-4">
@@ -189,6 +199,13 @@ function Allocation({ r }: { r: AssessmentResult }) {
           </li>
         ))}
       </ul>
+      <div className="mt-8 max-w-2xl border-l-2 border-foreground pl-4 text-sm leading-relaxed">
+        <p>
+          {history.fall}
+          {history.capped && <> {history.capped}</>}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">{history.note}</p>
+      </div>
     </section>
   );
 }
@@ -213,18 +230,25 @@ function Holdings({ r }: { r: AssessmentResult }) {
   const cur = r.portfolio.baseCurrency;
   const md = r.marketData.byTicker;
   const common = priceDay(r);
+  const rows = mergeLines(r.portfolio.lines);
+  // Saved figures give their own date; a second, slightly different price date only confuses.
+  const priceOn = common && r.marketData.source !== "snapshot" ? `, on ${day(common)}` : "";
   return (
     <section className="border-t border-foreground py-10" aria-labelledby="funds">
       <h2 id="funds" className="mb-2 text-2xl">
         The funds
       </h2>
-      <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
+      <p className="mb-3 max-w-2xl text-sm text-muted-foreground">
         One low-cost index fund for each part. The figures describe the past year or three; they
-        are not a forecast. Prices are the last close of one share, in US dollars
-        {common ? `, on ${day(common)}` : ""}. {dataSourceLine(r)}
+        are not a forecast. Prices are the last close of one share, in US dollars{priceOn}.{" "}
+        {dataSourceLine(r)}
+      </p>
+      <p className="mb-6 max-w-2xl text-sm text-muted-foreground">
+        <span className="text-foreground">Typical swing:</span> {FIGURE_MEANS.swing}.{" "}
+        <span className="text-foreground">Worst fall:</span> {FIGURE_MEANS.worstFall}.
       </p>
       <ul className="divide-y divide-border border-y border-foreground md:hidden">
-        {r.portfolio.lines.map((l) => (
+        {rows.map((l) => (
           <HoldingCard key={l.sleeve} line={l} r={r} />
         ))}
       </ul>
@@ -241,23 +265,23 @@ function Holdings({ r }: { r: AssessmentResult }) {
               </th>
               <th className="py-2 pr-4 text-right font-normal">Last year</th>
               <th className="py-2 pr-4 text-right font-normal">3 yrs, per yr</th>
-              <th className="py-2 pr-4 text-right font-normal" title="How much the price typically moves in a year">
+              <th className="py-2 pr-4 text-right font-normal" title={FIGURE_MEANS.swing}>
                 Typical swing
               </th>
-              <th className="py-2 text-right font-normal" title="Largest fall from a high point in the last three years">
+              <th className="py-2 text-right font-normal" title={FIGURE_MEANS.worstFall}>
                 Worst fall
               </th>
             </tr>
           </thead>
           <tbody>
-            {r.portfolio.lines.map((l) => {
+            {rows.map((l) => {
               const m = l.ticker ? md[l.ticker] : undefined;
               const notes = lineNotes(l, r.portfolio.exclusions);
               const young = m?.notes.includes("history_under_3y");
               return (
                 <tr key={l.sleeve} className="border-b border-border align-top">
                   <td className="py-3 pr-4">
-                    <span className="block text-xs text-muted-foreground">{SLEEVE_LABEL[l.sleeve] ?? l.sleeve}</span>
+                    <span className="block text-xs text-muted-foreground">{sleeveLabel(l)}</span>
                     {l.ticker ? (
                       <>
                         <span className="font-medium">{l.ticker}</span>{" "}
@@ -266,7 +290,7 @@ function Holdings({ r }: { r: AssessmentResult }) {
                     ) : (
                       <span className="font-medium">Held as cash</span>
                     )}
-                    {notes.map((n) => (
+                    {[l.covers, ...notes].filter(Boolean).map((n) => (
                       <span key={n} className="mt-1 block max-w-md text-xs text-muted-foreground">
                         {n}
                       </span>
@@ -308,6 +332,10 @@ function Holdings({ r }: { r: AssessmentResult }) {
   );
 }
 
+/** A row for a fund covering several parts is labelled by what it holds; its note lists the parts. */
+const sleeveLabel = (l: DisplayLine) =>
+  l.covers ? ASSET_CLASS[assetClass(l)].label : (SLEEVE_LABEL[l.sleeve] ?? l.sleeve);
+
 // ---------- 5. things to know ----------
 
 function Notices({ r }: { r: AssessmentResult }) {
@@ -342,7 +370,7 @@ function Notices({ r }: { r: AssessmentResult }) {
   );
 }
 
-function HoldingCard({ line: l, r }: { line: Holding; r: AssessmentResult }) {
+function HoldingCard({ line: l, r }: { line: DisplayLine; r: AssessmentResult }) {
   const cur = r.portfolio.baseCurrency;
   const m = l.ticker ? r.marketData.byTicker[l.ticker] : undefined;
   const young = m?.notes.includes("history_under_3y");
@@ -360,7 +388,7 @@ function HoldingCard({ line: l, r }: { line: Holding; r: AssessmentResult }) {
     <li className="py-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <span className="block text-xs text-muted-foreground">{SLEEVE_LABEL[l.sleeve] ?? l.sleeve}</span>
+          <span className="block text-xs text-muted-foreground">{sleeveLabel(l)}</span>
           <span className="font-medium">{l.ticker ?? "Held as cash"}</span>
           {l.name && <span className="block text-sm text-muted-foreground">{l.name}</span>}
         </div>
@@ -382,7 +410,7 @@ function HoldingCard({ line: l, r }: { line: Holding; r: AssessmentResult }) {
           ))}
         </dl>
       )}
-      {lineNotes(l, r.portfolio.exclusions).map((n) => (
+      {[l.covers, ...lineNotes(l, r.portfolio.exclusions)].filter(Boolean).map((n) => (
         <p key={n} className="mt-2 text-xs text-muted-foreground">
           {n}
         </p>

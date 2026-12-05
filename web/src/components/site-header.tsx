@@ -20,13 +20,13 @@ export function SiteHeader({ rule = true }: { rule?: boolean }) {
   );
 }
 
+export const NOT_ADVICE = "This is a technical exercise, not financial advice.";
+
 export function SiteFooter() {
   return (
     <footer className="border-t border-border py-8 text-xs leading-relaxed text-muted-foreground">
       <p className="max-w-2xl">
-        <span className="font-medium text-foreground">
-          This is a technical exercise, not financial advice.
-        </span>{" "}
+        <span className="font-medium text-foreground">{NOT_ADVICE}</span>{" "}
         Nothing here is a recommendation to buy or sell any investment.
         Historical figures describe the past and do not predict future returns.
         The value of investments can fall as well as rise.

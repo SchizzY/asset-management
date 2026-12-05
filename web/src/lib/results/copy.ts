@@ -71,7 +71,7 @@ export const ASSET_CLASS: Record<AssetClass, { label: string; colour: string; pl
   shares: { label: "Shares", colour: "bg-foreground", plain: "Part-ownership of thousands of companies" },
   bonds: { label: "Bonds", colour: "bg-[oklch(0.55_0.07_245)]", plain: "Loans to governments and companies that pay steady income" },
   cash: { label: "Cash", colour: "bg-[oklch(0.82_0.02_95)]", plain: "Very short-term holdings that barely move in value" },
-  gold: { label: "Gold", colour: "bg-[oklch(0.76_0.12_85)]", plain: "Tends to hold its value when other things fall" },
+  gold: { label: "Gold", colour: "bg-[oklch(0.76_0.12_85)]", plain: "Often moves differently from shares, but can still fall sharply" },
   bitcoin: { label: "Bitcoin", colour: "bg-[oklch(0.62_0.16_45)]", plain: "A digital currency whose price swings sharply" },
 };
 
@@ -101,6 +101,12 @@ export const SLEEVE_LABEL: Record<string, string> = {
   cash: "Cash",
   gold: "Gold",
   crypto: "Bitcoin",
+};
+
+/** What the funds table's figures mean, shown above it on every screen. */
+export const FIGURE_MEANS = {
+  swing: "how much the price usually moves up or down in a year",
+  worstFall: "the biggest drop from a high point in the last three years",
 };
 
 // ---------- notes on a line ----------
@@ -206,14 +212,9 @@ export function portfolioNotices(r: AssessmentResult): Notice[] {
 
 // ---------- formatting ----------
 
+/** Every amount on the page, in whole units: the split is a guide, not to the penny. */
 export const money = (amount: number, currency: string) =>
-  new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency,
-    // Whole amounts without ".00"; pennies only when there are some.
-    minimumFractionDigits: Number.isInteger(amount) || amount >= 1000 ? 0 : 2,
-    maximumFractionDigits: amount >= 1000 ? 0 : 2,
-  }).format(amount);
+  new Intl.NumberFormat("en-GB", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 
 /** A fund's share price. Every fund in the list is US-listed, so prices are in dollars. */
 export const usd = (v: number | null | undefined) =>
@@ -236,17 +237,132 @@ export const day = (iso: string | null) =>
       })
     : "—";
 
+/** "about 3 months old", from the saved figures' date to when the page fetched them. */
+function age(from: string, to: string): string {
+  const days = (Date.parse(to) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  if (days < 30.44) return "less than a month old";
+  const months = Math.round(days / 30.44);
+  return months === 1 ? "about a month old" : `about ${months} months old`;
+}
+
 export function dataSourceLine(r: AssessmentResult): string {
   const md = r.marketData;
-  const snap = md.snapshotAsOf ? `saved figures from ${day(md.snapshotAsOf)}` : "saved figures";
+  const snap = md.snapshotAsOf
+    ? `saved figures from ${day(md.snapshotAsOf)}, ${age(md.snapshotAsOf, md.fetchedAt)}`
+    : "saved figures";
   switch (md.source) {
     case "live":
       return `Fund figures are live, fetched ${day(md.fetchedAt)}.`;
     case "mixed":
       return `Fund figures are live where available; the rest are ${snap}.`;
     case "snapshot":
-      return `Live prices weren't available just now, so fund figures are ${snap}.`;
+      return `Live prices weren't available just now, so these are ${snap}.`;
     default:
       return "Fund figures aren't available right now.";
   }
+}
+
+// ---------- what a similar mix has lost before ----------
+
+/** The brief's figures (docs/brief.md, "Portfolio preference"): the worst peak-to-trough
+ * fall over the last ten years of annually rebalanced stock/bond blends, by share in stocks.
+ * The recommender's Conservative, Balanced and Aggressive rows are these three blends. */
+const BLENDS: [sharesPct: number, worstFallPct: number][] = [
+  [20, 19],
+  [60, 22],
+  [90, 32],
+];
+
+export type HistoricalFall = { low: number; high: number; under: boolean };
+
+/** What blends like this one fell at worst: the brief's figure when the share in shares
+ * matches a blend, the two nearest figures in between. Below the steadiest blend it can
+ * only say "under"; above the riskiest it gives the riskiest's figure. */
+export function historicalFall(sharesPct: number): HistoricalFall {
+  const [first] = BLENDS;
+  if (sharesPct < first[0]) return { low: first[1], high: first[1], under: true };
+  for (let i = 0; i < BLENDS.length; i++) {
+    const [shares, fall] = BLENDS[i];
+    if (sharesPct === shares) return { low: fall, high: fall, under: false };
+    const next = BLENDS[i + 1];
+    if (next && sharesPct < next[0]) return { low: fall, high: next[1], under: false };
+  }
+  const last = BLENDS[BLENDS.length - 1][1];
+  return { low: last, high: last, under: false };
+}
+
+// The most a customer said they'd lose in a year, for the limits that come from that answer.
+const ACCEPTED_LOSS: Record<string, number> = { no_loss: 0, loss_up_to_5: 5, loss_up_to_15: 15 };
+
+/** The lines under the allocation: what similar mixes have fallen, in percent and on the
+ * starting amount; why that's more than the customer accepts, when their loss limit set
+ * the profile; and where the figure comes from. */
+export function historyLines(r: AssessmentResult): { fall: string; capped: string | null; note: string } {
+  const lines = r.portfolio.lines;
+  const shares = lines
+    .filter((l) => ["shares", "bitcoin"].includes(assetClass(l)))
+    .reduce((s, l) => s + l.weight, 0);
+  const total = lines.reduce((s, l) => s + l.initialAmount, 0);
+  const cur = r.portfolio.baseCurrency;
+  const h = historicalFall(Math.round(shares * 10) / 10);
+  const range = (f: (n: number) => string) =>
+    h.low === h.high ? f(h.low) : `${f(h.low)}–${f(h.high)}`;
+  const amount = (p: number) => money(Math.round((total * p) / 100 / 100) * 100, cur);
+  const by = h.under ? "less than" : "about";
+  const fall =
+    `In the last ten years, stock/bond mixes like this one fell by ${by} ${range((p) => `${p}`)}% at their worst, ` +
+    `from a high point to a low. On ${money(total, cur)} that is ${by} ${range(amount)}.`;
+
+  const accepted = r.bindingLimit ? ACCEPTED_LOSS[r.bindingLimit.code] : undefined;
+  const capped =
+    accepted !== undefined && accepted < h.low
+      ? `That is more than the ${accepted}% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we kept your profile low.`
+      : null;
+
+  return {
+    fall,
+    capped,
+    note: "Rounded from ten years of history for similar stock/bond mixes; not a forecast. A future fall could be bigger.",
+  };
+}
+
+// ---------- one row per fund ----------
+
+export type DisplayLine = Holding & { covers: string | null };
+
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** The stored lines, with any fund that fills more than one part shown once: weights and
+ * amounts added up, and a note of the parts it covers. Display only; the record keeps
+ * one line per part. Lines held as cash (no fund) stay separate. */
+export function mergeLines(lines: Holding[]): DisplayLine[] {
+  const groups = new Map<string, Holding[]>();
+  const order: (string | Holding)[] = [];
+  for (const l of lines) {
+    if (l.ticker === null) {
+      order.push(l);
+      continue;
+    }
+    if (!groups.has(l.ticker)) {
+      groups.set(l.ticker, []);
+      order.push(l.ticker);
+    }
+    groups.get(l.ticker)!.push(l);
+  }
+  return order.map((key) => {
+    if (typeof key !== "string") return { ...key, covers: null };
+    const parts = groups.get(key)!;
+    if (parts.length === 1) return { ...parts[0], covers: null };
+    const sum = (f: (l: Holding) => number) => parts.reduce((s, l) => s + f(l), 0);
+    const names = parts.map((l) => `${lower(SLEEVE_LABEL[l.sleeve] ?? l.sleeve)} ${l.weight}%`);
+    const count = parts.length === 2 ? "two" : `${parts.length}`;
+    return {
+      ...parts[0],
+      weight: Math.round(sum((l) => l.weight) * 10) / 10,
+      initialAmount: sum((l) => l.initialAmount),
+      monthlyAmount: sum((l) => l.monthlyAmount),
+      notes: [...new Set(parts.flatMap((l) => l.notes))],
+      covers: `Covers ${count} parts: ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}.`,
+    };
+  });
 }

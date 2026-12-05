@@ -145,8 +145,9 @@ export function Questionnaire() {
     } catch {}
     setSubmitted(payload);
     clearDraft();
-    toast.success("Answers submitted");
+    // Opening the result says the answers went in; a toast would only sit over it.
     if (id) router.push(`/assessments/${id}`);
+    else toast.success("Answers submitted");
     scrollToTop();
   };
 
