@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./test";
-import { DRAFT, seedDraft } from "./fixtures";
+import { DRAFT, fillQuestionnaire, seedDraft } from "./fixtures";
 
 /** Every WCAG 2.1 A/AA rule axe can check automatically. */
 async function violations(page: Page) {
@@ -43,13 +43,24 @@ test("result not found", async ({ page }) => {
   expect(await violations(page)).toEqual([]);
 });
 
+// Against the real API and database (CI's e2e job): makes its own assessment, since
+// that database starts empty, then checks the result at phone and desktop widths
+// (the funds are cards on a phone and a table on a desktop).
 test.describe("full stack", () => {
-  test.skip(!process.env.E2E_A11Y_RESULT_ID, "set E2E_A11Y_RESULT_ID to a stored assessment id");
+  test.skip(!process.env.E2E_FULL_STACK, "set E2E_FULL_STACK=1 with the API and database running");
 
   test("result page", async ({ page }) => {
-    await page.goto(`/assessments/${process.env.E2E_A11Y_RESULT_ID}`);
+    test.setTimeout(120_000);
+    await page.goto("/questionnaire");
+    await fillQuestionnaire(page);
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect(page).toHaveURL(/\/assessments\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await expect(page.locator("h1#profile")).toBeVisible({ timeout: 45_000 });
     await page.locator("details summary").click(); // the numbers behind it, open too
-    expect(await violations(page)).toEqual([]);
+
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await violations(page), `at ${width}px`).toEqual([]);
+    }
   });
 });
