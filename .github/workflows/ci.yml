@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a PR replaces its run. Pushes to main group by commit, so none is
+# cancelled or left pending: a shared group keeps only the newest waiting run.
 concurrency:
-  group: ci-${{ github.ref }}
-  # A newer push to a PR replaces its run; every commit on main keeps its own result.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   web:

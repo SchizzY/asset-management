@@ -110,5 +110,7 @@ test.describe("full stack", () => {
 
     await page.reload();
     await expect(profile).toHaveText("Moderately conservative", { timeout: 45_000 });
+    // No OpenRouter key here (as in CI): the "In plain words" section is absent, not an error.
+    await expect(page.locator("#plain-words")).toHaveCount(0, { timeout: 30_000 });
   });
 });

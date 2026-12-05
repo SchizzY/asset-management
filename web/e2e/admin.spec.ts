@@ -6,14 +6,15 @@ import { SIGNED_OUT, newEmail, signUp } from "./accounts";
 import { expect, test, type Page } from "./test";
 
 // The admin role (CAP-30). Accounts are real (the auth database in .env.local);
-// the role is granted and revoked with the same command an operator runs.
+// the role is granted and revoked with scripts/admin.mts, the operator's command.
 const FULL_STACK = !!process.env.E2E_FULL_STACK;
 
 /** How to run scripts/admin.mts: as the package script does, or, against docker compose
- * (CI), inside the web container as the README says:
+ * (CI), inside the running web container:
  *   E2E_ADMIN_COMMAND="docker compose exec -T web node scripts/admin.mts" */
-const ADMIN_COMMAND = process.env.E2E_ADMIN_COMMAND?.trim().split(/\s+/) ??
-  ["node", "--env-file-if-exists=.env.local", "scripts/admin.mts"];
+const ADMIN_COMMAND = process.env.E2E_ADMIN_COMMAND?.trim()
+  ? process.env.E2E_ADMIN_COMMAND.trim().split(/\s+/)
+  : ["node", "--env-file-if-exists=.env.local", "scripts/admin.mts"];
 
 /** `pnpm admin:<command> [email]`, or the same in Docker (ADMIN_COMMAND). */
 function adminCommand(...args: string[]): { code: number; out: string } {
