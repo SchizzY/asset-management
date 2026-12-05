@@ -31,6 +31,8 @@ export const MOCK_API = { API_KEY: "e2e-api-key-" + "x".repeat(32), STATS_TOKEN:
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
+  // A test.only left in by mistake fails the CI run instead of skipping everything else.
+  forbidOnly: !!process.env.CI,
   // CI also keeps an HTML report, uploaded when the run fails.
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   projects: [

@@ -152,10 +152,10 @@ jobs:
           # admin.spec.ts grants the role as an operator would in Docker.
           E2E_ADMIN_COMMAND: docker compose exec -T web node scripts/admin.mts
       - name: Collect the app's logs
-        if: failure()
+        if: failure() || cancelled() # cancelled: the job hit its timeout
         run: docker compose logs --no-color --timestamps > compose-logs.txt
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled() # cancelled: the job hit its timeout
         with:
           name: e2e-failure
           path: |

@@ -160,8 +160,10 @@ cd web && pnpm test                    # form validation against the shared case
 cd web && pnpm build && pnpm test:e2e  # Playwright; API mocked except the opt-in full-stack tests;
                                        # signs up a test user, so it needs the auth database
 # E2E_FULL_STACK=1 pnpm test:e2e       # also submit for real (API + database running)
-# E2E_FULL_STACK=1 E2E_BASE_URL=http://localhost:3000 pnpm test:e2e   # against docker compose, as CI
-#                                      # does (set AUTH_RATE_LIMIT_TEST_MULTIPLIER=20 in .env)
+# E2E_FULL_STACK=1 E2E_BASE_URL=http://localhost:3000 \
+#   E2E_ADMIN_COMMAND="docker compose exec -T web node scripts/admin.mts" pnpm test:e2e
+#                                      # against docker compose, as CI does
+#                                      # (set AUTH_RATE_LIMIT_TEST_MULTIPLIER=20 in .env)
 # E2E_PORT=3200 ...                    # run the web server on another port (BETTER_AUTH_URL to match)
 ```
 
