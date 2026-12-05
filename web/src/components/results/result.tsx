@@ -18,6 +18,7 @@ import {
   lineNotes,
   mergeLines,
   money,
+  wholeSplit,
   pct,
   usd,
   portfolioNotices,
@@ -230,7 +231,11 @@ function Holdings({ r }: { r: AssessmentResult }) {
   const cur = r.portfolio.baseCurrency;
   const md = r.marketData.byTicker;
   const common = priceDay(r);
-  const rows = mergeLines(r.portfolio.lines);
+  const merged = mergeLines(r.portfolio.lines);
+  // Whole units that add up to the headline; a row whose monthly share rounds to nothing shows none.
+  const initial = wholeSplit(merged.map((l) => l.initialAmount));
+  const monthly = wholeSplit(merged.map((l) => l.monthlyAmount));
+  const rows = merged.map((l, i) => ({ ...l, initialAmount: initial[i], monthlyAmount: monthly[i] }));
   // Saved figures give their own date; a second, slightly different price date only confuses.
   const priceOn = common && r.marketData.source !== "snapshot" ? `, on ${day(common)}` : "";
   return (

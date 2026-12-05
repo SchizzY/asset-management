@@ -216,6 +216,17 @@ export function portfolioNotices(r: AssessmentResult): Notice[] {
 export const money = (amount: number, currency: string) =>
   new Intl.NumberFormat("en-GB", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 
+/** Whole-unit amounts for the rows, adding up to the rounded total (largest remainder),
+ * so the funds always add up to the headline that `money` shows. */
+export function wholeSplit(amounts: number[]): number[] {
+  const total = Math.round(Math.round(amounts.reduce((a, b) => a + b, 0) * 100) / 100);
+  const floors = amounts.map(Math.floor);
+  const left = total - floors.reduce((a, b) => a + b, 0);
+  const byRemainder = amounts.map((a, i) => i).sort((i, j) => amounts[j] - floors[j] - (amounts[i] - floors[i]));
+  for (const i of byRemainder.slice(0, Math.max(0, left))) floors[i] += 1;
+  return floors;
+}
+
 /** A fund's share price. Every fund in the list is US-listed, so prices are in dollars. */
 export const usd = (v: number | null | undefined) =>
   v === null || v === undefined

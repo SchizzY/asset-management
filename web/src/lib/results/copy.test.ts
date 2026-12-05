@@ -6,6 +6,7 @@ import {
   historyLines,
   mergeLines,
   money,
+  wholeSplit,
 } from "./copy";
 import type { AssessmentResult, Holding } from "./types";
 
@@ -187,5 +188,22 @@ describe("asset class descriptions", () => {
   it("don't promise gold holds its value", () => {
     expect(ASSET_CLASS.gold.plain).not.toMatch(/hold/i);
     expect(ASSET_CLASS.gold.plain).toMatch(/fall sharply/);
+  });
+});
+
+describe("wholeSplit", () => {
+  it("rounds each row to whole units so the rows add up to the rounded total", () => {
+    // Growth, £10 a month: rounded one by one these came to £9.
+    const monthly = [4.3, 2.25, 0.75, 1.3, 0.4, 0.3, 0.5, 0.2];
+    const split = wholeSplit(monthly);
+    expect(split.every(Number.isInteger)).toBe(true);
+    expect(split.reduce((a, b) => a + b, 0)).toBe(10);
+    // Moderately conservative, £1,003: one by one these came to £1,002.
+    const initial = [240.72, 120.36, 40.12, 351.05, 100.3, 100.3, 50.15];
+    expect(wholeSplit(initial).reduce((a, b) => a + b, 0)).toBe(1003);
+  });
+
+  it("leaves amounts that are already whole alone", () => {
+    expect(wholeSplit([9600, 4800, 1600])).toEqual([9600, 4800, 1600]);
   });
 });
