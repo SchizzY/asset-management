@@ -133,6 +133,22 @@ describe("historyLines", () => {
     );
   });
 
+  it("doesn't compare an upper limit with the accepted loss for the most cautious mix", () => {
+    const lines = [
+      line({ weight: 10, initialAmount: 100 }),
+      line({ sleeve: "cash", filledFrom: "cash", ticker: "SGOV", weight: 90, initialAmount: 900 }),
+    ];
+    const { fall, capped } = historyLines(result({ lines, limit: "no_loss" }));
+    expect(fall).toContain("fell by less than 19%");
+    expect(capped).toBe("Even a mix this cautious can lose money in a bad stretch, which is why we capped your profile here.");
+  });
+
+  it("leaves out an amount that would round to nothing", () => {
+    const lines = [line({ weight: 40, initialAmount: 0.4 }), line({ sleeve: "cash", filledFrom: "cash", ticker: null, weight: 60, initialAmount: 0.6 })];
+    const { fall } = historyLines(result({ lines }));
+    expect(fall).toBe("In the last ten years, stock/bond mixes like this one fell by about 19–22% at their worst, from a high point to a low.");
+  });
+
   it("adds nothing about the cap when another answer set it", () => {
     expect(historyLines(result({ lines: forty, limit: "short_horizon" })).capped).toBeNull();
     expect(historyLines(result({ lines: forty })).capped).toBeNull();

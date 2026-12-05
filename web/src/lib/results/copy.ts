@@ -343,15 +343,22 @@ export function historyLines(r: AssessmentResult): { fall: string; capped: strin
   // Two significant figures: "about £7,600", "about AED 480". Precision here would mislead.
   const amount = (p: number) => money(Number(((total * p) / 100).toPrecision(2)), cur);
   const by = h.under ? "less than" : "about";
+  const onAmount =
+    Number(((total * h.high) / 100).toPrecision(2)) >= 1
+      ? ` On ${money(total, cur)} that is ${by} ${range(amount)}.`
+      : "";
   const fall =
     `In the last ten years, stock/bond mixes like this one fell by ${by} ${range((p) => `${p}`)}% at their worst, ` +
-    `from a high point to a low. On ${money(total, cur)} that is ${by} ${range(amount)}.`;
+    `from a high point to a low.${onAmount}`;
 
   const accepted = r.bindingLimit ? ACCEPTED_LOSS[r.bindingLimit.code] : undefined;
+  // Below the steadiest blend the figure is only an upper limit, so it can't be "more than" anything.
   const capped =
-    accepted !== undefined && accepted < h.low
-      ? `That is more than the ${accepted}% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we capped your profile here.`
-      : null;
+    accepted === undefined || accepted >= h.low
+      ? null
+      : h.under
+        ? "Even a mix this cautious can lose money in a bad stretch, which is why we capped your profile here."
+        : `That is more than the ${accepted}% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we capped your profile here.`;
 
   return {
     fall,
