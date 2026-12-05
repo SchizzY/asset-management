@@ -122,7 +122,7 @@ describe("historyLines", () => {
   it("says plainly when the accepted loss is smaller than what the mix has fallen", () => {
     const { capped } = historyLines(result({ lines: forty, limit: "loss_up_to_5" }));
     expect(capped).toBe(
-      "That is more than the 5% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we kept your profile low.",
+      "That is more than the 5% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we capped your profile here.",
     );
   });
 

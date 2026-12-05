@@ -300,7 +300,7 @@ function Holdings({ r }: { r: AssessmentResult }) {
                   <td className="py-3 pr-4 text-right tabular-nums">
                     {money(l.initialAmount, cur)}
                     {l.monthlyAmount > 0 && (
-                      <span className="block text-xs text-muted-foreground">+{money(l.monthlyAmount, cur)}/mo</span>
+                      <span className="block text-xs whitespace-nowrap text-muted-foreground">+{money(l.monthlyAmount, cur)}/mo</span>
                     )}
                   </td>
                   <td className="py-3 pr-4 text-right tabular-nums">{pct(l.expenseRatioPct)}</td>
@@ -396,7 +396,7 @@ function HoldingCard({ line: l, r }: { line: DisplayLine; r: AssessmentResult })
           <span className="block font-medium">{l.weight}%</span>
           <span className="block text-sm">{money(l.initialAmount, cur)}</span>
           {l.monthlyAmount > 0 && (
-            <span className="block text-xs text-muted-foreground">+{money(l.monthlyAmount, cur)}/mo</span>
+            <span className="block text-xs whitespace-nowrap text-muted-foreground">+{money(l.monthlyAmount, cur)}/mo</span>
           )}
         </div>
       </div>

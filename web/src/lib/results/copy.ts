@@ -317,7 +317,7 @@ export function historyLines(r: AssessmentResult): { fall: string; capped: strin
   const accepted = r.bindingLimit ? ACCEPTED_LOSS[r.bindingLimit.code] : undefined;
   const capped =
     accepted !== undefined && accepted < h.low
-      ? `That is more than the ${accepted}% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we kept your profile low.`
+      ? `That is more than the ${accepted}% you said you'd accept. Any mix with shares in it can fall further than that in a bad stretch, which is why we capped your profile here.`
       : null;
 
   return {
