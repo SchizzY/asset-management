@@ -13,8 +13,8 @@ Accepted 2026-12-04 (walked through with the owner; replaces the 2026-12-03 one-
 3. **If a sleeve has no eligible instrument**, use its declared fallback sleeve. If that is empty too, the
    weight moves to the cash sleeve (its fund, or plain cash if there is none). A gap never moves weight into equity, so it never makes a portfolio riskier.
 4. **Notional = weight × initial amount**, in the customer's base currency (no FX conversion needed).
-5. **Market data** (price, 1y/3y return, volatility, max drawdown) is fetched for the 4–7 chosen tickers
-   only, shown alongside. It never changes the weights or the picks.
+5. **Market data** (price, 1y/3y return, volatility, max drawdown) is fetched for the 3–8 chosen tickers
+   only, each time a result is opened, and shown alongside. It never changes the weights or the picks.
 
 ## Target weights (percent)
 
@@ -293,18 +293,21 @@ The recommendation is part of the one immutable assessment record, next to `scor
     { "sleeve": "cash", "weight": 5, "ticker": "SGOV", "notes": ["no_esg_option"], … }
   ],
   "fx_note": "fx_unhedged",
-  "market_data": null   // filled by the market-data step: { "source": "live|snapshot",
-                       //   "fetched_at": "…", "snapshot_as_of": "…", "by_ticker": { … } }
+  "market_data": null   // always null in the record: prices are fetched when the result is opened
 }
 ```
 
 - The **universe hash** pins the exact file. Copying the chosen instruments' attributes into the record means
   the record explains itself even after the universe file is replaced.
-- **Market data is copied in at submission**, with its source (live yfinance or snapshot) and
-  timestamp. Re-opening an assessment shows the figures the customer saw, not today's.
+- **Market data is not stored.** The record keeps the scores and limits (in the scoring record next to
+  it), the target allocation, each line's fund and weight, the chosen funds' attributes, the universe hash
+  and the scorer and recommender versions. Prices and the 1y/3y return, volatility and drawdown are fetched
+  each time the result is opened: live from yfinance where possible, `snapshot.json` otherwise. The page
+  labels their source and date, so figures shown are as of viewing time, not as of submission. They never
+  change the profile, weights or funds.
 - Note codes drive the customer copy: `fallback` (see `filled_from`), `moved_to_cash`,
   `uninvested_cash` (no fund, held as plain cash; e.g. Sharia gold is `moved_to_cash` + `uninvested_cash`),
-  `no_esg_option`. They the customer copy. If an LLM writes any copy, it can only rephrase these
+  `no_esg_option`. If an LLM writes any copy, it can only rephrase these
   codes; it doesn't decide anything.
 - Re-running v1 on the same universe file gives the same output. A **different** output means the
   universe file changed (the hash shows it) or the code changed without a version bump (a bug).

@@ -33,9 +33,10 @@ Those funds also get the note ``history_under_3y``: their ``max_drawdown_3y_pct`
 covers only the time since launch (this is also why ETHA's snapshot entry, launched
 2024-06, has a null 3y return beside a "3y" drawdown).
 
-Brief Q6: external calls per submission, and what happens when Yahoo is down.
+Brief Q6: external calls, and what happens when Yahoo is down. A submission makes
+no market-data call; prices are fetched each time a result is opened.
 
-- At most one ``yf.download`` call per submission, for the 4–7 tickers in the
+- At most one ``yf.download`` call per result view, for the 3–8 tickers in the
   recommendation that aren't in the in-process cache (15 min TTL, per ticker).
   Inside that call yfinance makes one HTTP request per ticker (Yahoo's chart
   endpoint takes one symbol), in parallel, and the first call in a process may
@@ -46,7 +47,7 @@ Brief Q6: external calls per submission, and what happens when Yahoo is down.
   ticker's figures come from snapshot.json, marked ``source: "snapshot"`` with a
   reason. The overall ``source`` is ``live``, ``snapshot`` or ``mixed``.
 - After a timeout or an exception, live fetching is skipped for
-  ``MARKET_DATA_COOLDOWN`` (60 s): submissions go straight to the snapshot instead
+  ``MARKET_DATA_COOLDOWN`` (60 s): result views go straight to the snapshot instead
   of each waiting 4 s for a provider that's down.
 - Only live results are cached; snapshot fallbacks are not, so recovery is picked
   up as soon as the cooldown ends.

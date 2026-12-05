@@ -281,7 +281,7 @@ The Next server is the only door the browser uses, so the limits live there
   per view, and says "Please wait a minute" in place of the list.
 - **Events** (`POST /api/events`): a ready-made limit of 120 a minute.
 
-All four numbers can be changed with environment variables (see the README).
+All four numbers can be changed with environment variables (see [operations.md](operations.md#rate-limits)).
 
 **Who is "a client".** Next 16 doesn't tell route handlers or pages the caller's
 network address. `next start` copies it into the `X-Forwarded-For` header, but
@@ -440,7 +440,7 @@ Auth doesn't know it exists, so none of its HTTP endpoints can read or change it
 Better Auth's own admin plugin was left out on purpose: it adds browser-reachable
 set-role, ban and impersonate endpoints this app doesn't need. The only way to
 grant or revoke is `web/scripts/admin.mts` on the server (`pnpm admin:grant`,
-`admin:revoke`, `admin:list`, or the `docker compose run` form in the README),
+`admin:revoke`, `admin:list`, or the `docker compose run` form in [operations.md](operations.md#make-yourself-admin)),
 which logs in as `asset_management_auth`.
 
 **Checked on every request, server-side.** `currentAdmin` (`web/src/lib/admin/role.ts`)
