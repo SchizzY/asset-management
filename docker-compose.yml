@@ -32,11 +32,9 @@ services:
   # One-shot: creates the owner role, runs the migrations as it, then creates the
   # API's login (asset_management_app) and Better Auth's (asset_management_auth). Safe on every `up`.
   migrate:
+    # The api service builds this image; building it here too would build it twice.
     image: asset-management-api
-    build:
-      context: api
-      additional_contexts:
-        repo: .
+    pull_policy: never
     command: ["sh", "docker/migrate.sh"]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -81,8 +79,9 @@ services:
 
   # One-shot: Better Auth's tables in the `auth` schema, as asset_management_auth.
   auth-migrate:
+    # Built by the web service, as above.
     image: asset-management-web
-    build: web
+    pull_policy: never
     command: ["node", "scripts/auth-migrate.mts"]
     environment: &auth-env
       AUTH_DATABASE_URL: postgres://asset_management_auth:${DB_AUTH_PASSWORD}@db:5432/asset-management

@@ -20,35 +20,42 @@ words, with live fund figures (or snapshot figures when Yahoo is unavailable).
 
 ## How to run it
 
-With Docker (Compose v2.17 or later):
+With [Docker](https://docs.docker.com/get-started/get-docker/) (Compose v2.17 or
+later), from the repo root:
 
 ```sh
 cp .env.example .env      # fill in each value; the file says how to make it
 docker compose up --build
 ```
 
-Open http://localhost:3000. The first start builds the images and sets up the
-database; your results are kept in a Docker volume between restarts.
-`docker compose down -v` deletes them.
+Open http://localhost:3000 once the log shows `proxy-1` starting. The first start
+builds the images and sets up the database, which takes a few minutes (3 to 12 on
+a 2-CPU machine, mostly downloads); later starts take seconds. Your results are kept in a Docker
+volume between restarts. `docker compose down -v` deletes them. No OpenRouter key
+is needed: without one, the results page has no AI summary.
 
 To open it from another computer on your network, set `PUBLIC_URL` in `.env` to
-this machine's address, e.g. `PUBLIC_URL=http://192.168.1.20:3000`, and run
-`docker compose up -d` again. Sign-in only works from that exact address.
+this machine's address, e.g. `PUBLIC_URL=http://192.168.1.20:3000`, then stop the
+running stack (Ctrl+C) and start it again with `docker compose up -d`. Sign-in
+only works from that exact address.
 
 ### Without Docker
 
-Needs Python 3.12+, [Poetry](https://python-poetry.org), Node 20+, pnpm, and
-Postgres 14+.
+Needs Python 3.12+, [Poetry](https://python-poetry.org), Node 22.18+ (it runs
+TypeScript scripts directly), pnpm (`corepack enable` installs the pinned
+version), and Postgres 14+. Each step starts from the repo root.
 
-**1. Database** (once):
+**1. Database** (once; `createuser`, `createdb` and `psql` run as a Postgres
+superuser, e.g. prefixed with `sudo -u postgres` on Linux):
 
 ```sh
-createdb -O asset-management asset-management            # database owned by a role called asset-management
+createuser --pwprompt asset-management          # the table owner; its password goes in MIGRATIONS_DATABASE_URL
+createdb -O asset-management asset-management
 cd api && cp .env.example .env         # fill in the values it lists (see the table below)
 poetry install
 poetry run alembic upgrade head        # runs as MIGRATIONS_DATABASE_URL (the owner)
-psql -d asset-management -v app_password='…' -f scripts/create_app_role.sql    # as a superuser
-psql -d asset-management -v auth_password='…' -f scripts/create_auth_role.sql  # as a superuser
+psql -d asset-management -v app_password='…' -f scripts/create_app_role.sql    # the password in DATABASE_URL
+psql -d asset-management -v auth_password='…' -f scripts/create_auth_role.sql  # the password in web's AUTH_DATABASE_URL
 ```
 
 - `create_app_role.sql` creates `asset_management_app`, the login the API uses: it can read
