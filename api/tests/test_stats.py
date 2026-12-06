@@ -5,8 +5,8 @@ from datetime import datetime
 
 import pytest
 
-import config
-import stats
+from app.core import config
+from app.services import stats
 
 TOKEN = "stats-token-" + "y" * 32
 

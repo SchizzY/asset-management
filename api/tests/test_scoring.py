@@ -7,9 +7,9 @@ from typing import get_args
 import pytest
 from pydantic.alias_generators import to_camel
 
-import scoring
-from schemas import AssessmentRequest
-from scoring import PROFILES, V1, Answers
+from app.services import scoring
+from app.schemas import AssessmentRequest
+from app.services.scoring import PROFILES, V1, Answers
 
 AS_OF = date(2026, 12, 3)
 

@@ -16,10 +16,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-import scoring
+from app.services import scoring
 from conftest import API_KEY, TEST_USER
-from db import get_session, scope_to_user
-from main import app
+from app.db.session import get_session, scope_to_user
+from app.main import app
 
 ENV = dotenv_values(Path(__file__).resolve().parent.parent / ".env")
 URL = ENV.get("DATABASE_URL")  # what the API logs in as
@@ -164,9 +164,9 @@ async def _post_and_read_back(payload: dict) -> tuple[httpx.Response, dict]:
 async def _opened(conn, row) -> dict:
     """The row's full inputs/scoring/recommendation: its locked part opened with the
     owner's data key (read from user_keys as that user), exactly as the API does."""
-    import config
-    import vault
-    from models import Assessment
+    from app.core import config
+    from app.services import vault
+    from app.db.models import Assessment
 
     key_row = (await conn.execute(
         text("SELECT wrapped_key, key_version FROM user_keys WHERE user_id = :u"), {"u": row["user_id"]}
@@ -282,7 +282,7 @@ def test_stored_row_alone_explains_the_profile(payload, overrides) -> None:
 
 
 def test_post_stores_the_portfolio_and_get_reads_it_back(payload) -> None:
-    import recommendation
+    from app.services import recommendation
 
     res, row = run(_post_and_read_back(payload))
     assert row["recommendation_version"] == row["recommendation"]["version"] == recommendation.VERSION
@@ -299,7 +299,7 @@ def test_post_stores_the_portfolio_and_get_reads_it_back(payload) -> None:
 
 def test_stored_portfolio_alone_reproduces_itself(payload) -> None:
     """Re-running the recommender on the stored inputs gives the stored record exactly."""
-    import recommendation
+    from app.services import recommendation
 
     _, row = run(_post_and_read_back(payload))
     rec = row["recommendation"]
@@ -471,8 +471,8 @@ def test_record_writes_one_row(monkeypatch) -> None:
     """events.record through a real session, as the API login, rolled back after."""
     import uuid
 
-    import db
-    import events
+    from app.db import session as db
+    from app.services import events
     from sqlalchemy.ext.asyncio import async_sessionmaker
     from conftest import REAL_INSERT
 
@@ -529,7 +529,7 @@ def _stats_over_fixtures(since: str, old_row: bool = False) -> dict:
     import uuid
     from datetime import datetime
 
-    import stats
+    from app.services import stats
 
     visits = {v: uuid.uuid4() for v in "abcd"}
 
@@ -618,7 +618,7 @@ def test_a_user_cannot_read_another_users_assessment_even_with_its_id() -> None:
 @needs_app_role
 def test_the_api_answers_404_for_another_users_assessment(payload, monkeypatch) -> None:
     """User A submits through the app; the same id read through the app as user B is a 404."""
-    from auth import current_user
+    from app.core.auth import current_user
 
     async def work(conn):
         session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint",
@@ -784,7 +784,7 @@ def test_the_user_is_set_per_transaction_and_never_leaks_to_the_next_request() -
 def test_the_api_refuses_to_log_in_as_the_owner() -> None:
     """db.check_login is what main's lifespan runs: as the owner it raises; as the app
     login it passes."""
-    import db
+    from app.db import session as db
 
     async def check(url):
         engine = db.make_engine(url)
@@ -804,7 +804,7 @@ def test_the_api_refuses_to_log_in_as_the_owner() -> None:
 def test_the_privileged_check_still_answers_before_the_tables_exist() -> None:
     """Before migrations, a superuser or BYPASSRLS login must still be caught: the
     check returns a row (not none) even when public.assessments is missing."""
-    import db
+    from app.db import session as db
 
     async def work(conn):
         q = db._BYPASSES_RLS.replace("public.assessments", "public.no_such_table_yet")
@@ -815,7 +815,7 @@ def test_the_privileged_check_still_answers_before_the_tables_exist() -> None:
 
 
 def test_the_app_does_not_start_as_the_owner(monkeypatch) -> None:
-    import db
+    from app.db import session as db
     from fastapi.testclient import TestClient
 
     owner_engine = db.make_engine(OWNER_URL)
@@ -904,7 +904,7 @@ def test_the_api_login_can_delete_only_from_user_keys() -> None:
 
 
 def _seal_of(row) -> bytes:
-    import personal
+    from app.services import personal
 
     return personal.sealed_sha256(
         str(row["id"]), row["user_id"], row["inputs"], row["scoring"], row["recommendation"],
@@ -925,10 +925,10 @@ def test_erasure_unreadable_answers_same_row_same_stats(payload, monkeypatch) ->
     the API login would, and the owner can then look at everything (rolled back)."""
     from datetime import UTC, datetime
 
-    import db
-    import events
-    import stats
-    import summary
+    from app.db import session as db
+    from app.services import events
+    from app.services import stats
+    from app.services import summary
     from conftest import REAL_INSERT
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -1045,7 +1045,7 @@ def test_rotating_the_master_key_rewraps_keys_and_nothing_else() -> None:
     import importlib.util
     import secrets
 
-    import crypto
+    from app.core import crypto
 
     spec = importlib.util.spec_from_file_location(
         "rotate_master_key", Path(__file__).resolve().parent.parent / "scripts" / "rotate_master_key.py")
@@ -1105,7 +1105,7 @@ async def _rows_for(conn, user: str, count: int, start: str = "2030-01-01") -> l
 
 async def _call_as(conn, user: str, method: str, path: str, **kw) -> httpx.Response:
     """One request through the real app, as `user`, on a fresh session (as get_session)."""
-    from auth import current_user
+    from app.core.auth import current_user
 
     session = AsyncSession(bind=conn, join_transaction_mode="create_savepoint",
                            expire_on_commit=False)
@@ -1156,7 +1156,7 @@ def test_a_user_with_no_rows_sees_an_empty_list_not_someone_elses() -> None:
 
 
 def test_the_list_is_capped_at_the_newest_50() -> None:
-    from router import LIST_LIMIT
+    from app.routers.assessments import LIST_LIMIT
 
     async def work(conn):
         ids = await _rows_for(conn, USER_A, LIST_LIMIT + 5)

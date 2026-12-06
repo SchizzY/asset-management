@@ -27,7 +27,7 @@ import re
 import jwt
 from fastapi import Header, HTTPException, status
 
-import config
+from app.core import config
 
 log = logging.getLogger("asset-management.auth")
 

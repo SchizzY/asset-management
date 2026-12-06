@@ -20,10 +20,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import uuid  # noqa: E402
 
-import events  # noqa: E402
-from auth import current_user  # noqa: E402
-from db import get_session  # noqa: E402
-from main import app  # noqa: E402
+from app.services import events  # noqa: E402
+from app.core.auth import current_user  # noqa: E402
+from app.db.session import get_session  # noqa: E402
+from app.main import app  # noqa: E402
 
 # The real event writer, kept before the recorded_events fixture swaps it out.
 REAL_INSERT = events._insert
@@ -61,7 +61,7 @@ class FakeSession:
         (ErasedUser) and drops their key."""
         from sqlalchemy.sql import Delete, Insert
 
-        from models import ErasedUser, UserKey
+        from app.db.models import ErasedUser, UserKey
 
         if isinstance(statement, Insert) and statement.table.name == "erased_users":
             user = statement.compile().params["user_id"]
@@ -77,9 +77,9 @@ def stored_assessment(session: FakeSession):
     back with the user's key, as GET does. Columns plus full inputs/scoring/recommendation."""
     from types import SimpleNamespace
 
-    import config
-    import vault
-    from models import Assessment, UserKey
+    from app.core import config
+    from app.services import vault
+    from app.db.models import Assessment, UserKey
 
     [row] = [o for o in session.added if isinstance(o, Assessment)]
     [key] = [o for o in session.added if isinstance(o, UserKey) and o.user_id == row.user_id]
@@ -120,7 +120,7 @@ def signed_in(request):
 def no_network_prices(request, monkeypatch):
     """API tests never call Yahoo: prices come from snapshot.json, as when it's down.
     test_market_data.py tests get_metrics itself, with its own fakes."""
-    import market_data
+    from app.services import market_data
 
     if request.module.__name__.endswith("test_market_data"):
         return

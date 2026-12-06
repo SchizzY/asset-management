@@ -8,10 +8,10 @@ from datetime import date
 
 import pytest
 
-import crypto
-import personal
-import recommendation
-import scoring
+from app.core import crypto
+from app.services import personal
+from app.services import recommendation
+from app.services import scoring
 
 USER = "cryptoTestUser000000000000000000"
 OTHER = "cryptoTestOther00000000000000000"

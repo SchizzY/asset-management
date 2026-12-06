@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 _api = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(_api), str(_api / "tests")]
-import scoring as v1
+from app.services import scoring as v1
 from test_scoring import EXAMPLES, AS_OF
 P, CW, TW = v1.POINTS, v1.CAPACITY_WEIGHTS, v1.TOLERANCE_WEIGHTS
 NAMES = ["Cons","ModCons","Bal","Growth","Aggr"]; FULL = list(v1.PROFILES)

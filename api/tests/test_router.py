@@ -2,8 +2,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-import recommendation
-import scoring
+from app.services import recommendation
+from app.services import scoring
 from conftest import TEST_USER, stored_assessment
 
 def test_hello(client) -> None:
@@ -58,7 +58,7 @@ def test_erasing_the_key_makes_the_result_not_found(client, payload, fake_sessio
 def test_an_erased_user_gets_no_new_key(client, payload, fake_session) -> None:
     """A submit that lands after erasure (another tab, or already in flight while the
     account is deleted) must not make a fresh key that nothing would ever erase."""
-    from models import UserKey
+    from app.db.models import UserKey
 
     assert client.delete("/me/data-key").status_code == 204
     res = client.post("/assessments", json=payload)
@@ -67,8 +67,8 @@ def test_an_erased_user_gets_no_new_key(client, payload, fake_session) -> None:
 
 
 def test_erasing_needs_a_signed_in_user(anon, client) -> None:
-    from auth import current_user
-    from main import app
+    from app.core.auth import current_user
+    from app.main import app
 
     assert anon.delete("/me/data-key").status_code == 401  # no API key
     app.dependency_overrides.pop(current_user)
@@ -205,9 +205,9 @@ def test_get_unknown_or_malformed_id_is_404(client, bad_id) -> None:
 
 
 def test_listing_needs_the_api_key_and_a_signed_in_user(anon, client) -> None:
-    from auth import current_user
-    from db import get_session
-    from main import app
+    from app.core.auth import current_user
+    from app.db.session import get_session
+    from app.main import app
 
     assert anon.get("/assessments").status_code == 401  # no API key
     # The real session dependency: it needs the token, and refuses before any database work.

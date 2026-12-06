@@ -6,9 +6,9 @@ from dataclasses import replace
 
 import pytest
 
-import recommendation as rec
-from recommendation import Universe, recommend
-from scoring import PROFILES
+from app.services import recommendation as rec
+from app.services.recommendation import Universe, recommend
+from app.services.scoring import PROFILES
 
 U = rec.default_universe()
 BY_TICKER = {i["ticker"]: i for i in U.instruments}

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # api/
 import numpy as np
-import scoring as v1
+from app.services import scoring as v1
 P, CW, TW = v1.POINTS, v1.CAPACITY_WEIGHTS, v1.TOLERANCE_WEIGHTS
 NAMES = ["Conservative","Mod. conservative","Balanced","Growth","Aggressive"]
 CONS, MODC, BAL, GRO, AGG = range(5)

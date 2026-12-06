@@ -8,8 +8,8 @@ from fastapi import Depends
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-import config
-from auth import current_user
+from app.core import config
+from app.core.auth import current_user
 
 log = logging.getLogger("asset-management.db")
 

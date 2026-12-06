@@ -4,8 +4,8 @@ called here: summary.generate is replaced with a fake."""
 
 import pytest
 
-import summary
-from models import AssessmentSummary
+from app.services import summary
+from app.db.models import AssessmentSummary
 
 
 @pytest.fixture
@@ -18,8 +18,8 @@ def stored(client, payload):
 
 @pytest.fixture
 def given(client, stored):
-    from router import _load  # noqa: F401  (the same facts the endpoint builds)
-    from schemas import AssessmentResult
+    from app.routers.assessments import _load  # noqa: F401  (the same facts the endpoint builds)
+    from app.schemas import AssessmentResult
 
     return summary.facts(AssessmentResult.model_validate(client.get(f"/assessments/{stored}").json()))
 
@@ -48,7 +48,7 @@ def test_facts_hold_only_what_the_page_shows(given):
 def test_facts_never_include_the_free_text_notes(client, payload):
     secret = "Saving for my divorce lawyer"
     res = client.post("/assessments", json={**payload, "notes": secret})
-    from schemas import AssessmentResult
+    from app.schemas import AssessmentResult
 
     result = AssessmentResult.model_validate(client.get(f"/assessments/{res.json()['id']}").json())
     assert secret not in str(summary.facts(result))
@@ -59,7 +59,7 @@ def test_facts_never_include_who_or_their_answers(client, payload, exclusions):
     """Accounts and crypto-shredding: the model never gets the user, their amounts, their
     age or year of birth, or their exclusion codes, and the API's result has no user field."""
     from conftest import TEST_USER
-    from schemas import AssessmentCreated, AssessmentResult
+    from app.schemas import AssessmentCreated, AssessmentResult
 
     answers = {**payload, "yearOfBirth": 1977, "initialAmount": 98765.43,
                "monthlyContribution": 1234.56, "exclusions": exclusions}

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic.alias_generators import to_camel
 
 if TYPE_CHECKING:
-    from schemas import AssessmentRequest
+    from app.schemas import AssessmentRequest
 
 PROFILES = ("conservative", "moderately_conservative", "balanced", "growth", "aggressive")
 CONSERVATIVE, MODERATELY_CONSERVATIVE, BALANCED, GROWTH, AGGRESSIVE = range(5)

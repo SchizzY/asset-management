@@ -11,11 +11,11 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-import auth
-import config
-import health
-import market_data
-import summary
+from app.core import auth
+from app.core import config
+from app.routers import health
+from app.services import market_data
+from app.services import summary
 from conftest import API_KEY
 from test_auth import OTHER_KEY, fake_jwks, token  # noqa: F401 (fixture)
 from test_stats import TOKEN as STATS_TOKEN

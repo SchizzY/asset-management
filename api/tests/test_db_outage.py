@@ -16,8 +16,8 @@ from sqlalchemy import exc as sa_exc
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from db import deadline, get_session, make_engine
-from main import app
+from app.db.session import deadline, get_session, make_engine
+from app.main import app
 
 PASSWORD = "s3cret-pw"
 
@@ -97,7 +97,7 @@ def test_unavailable_database_gives_quick_503(server, request, client, payload, 
 
 
 def test_default_timeouts_fit_inside_the_proxy_timeout() -> None:
-    import config
+    from app.core import config
 
     next_proxy_timeout = 10  # AbortSignal.timeout in web/src/app/api/assessments/route.ts
     # The request deadline must end things before the proxy gives up, and must
@@ -192,7 +192,7 @@ def test_database_going_silent_mid_connection_fails_fast_then_recovers() -> None
     deadline has to, and the abort hook has to drop the connection without
     waiting. If either is missing, the 15 s guard fails the test.
     """
-    import config
+    from app.core import config
 
     real = make_url(REAL_URL)
     proxy = FreezableProxy(real.host, real.port or 5432)
@@ -233,7 +233,7 @@ def test_database_going_silent_mid_connection_fails_fast_then_recovers() -> None
 
 def test_request_deadline_gives_503(client, payload, fake_session, monkeypatch) -> None:
     """Backstop: if database work outlasts DB_REQUEST_TIMEOUT for any reason, answer 503."""
-    import config
+    from app.core import config
 
     monkeypatch.setattr(config, "DB_REQUEST_TIMEOUT", 0.2)
 

@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-import events
-import summary
+from app.services import events
+from app.services import summary
 from conftest import REAL_INSERT
 
 VISIT = "6f1c2a0e-3b7d-4c4e-9a52-0d6b1f0f7e11"
@@ -245,7 +245,7 @@ def test_browser_event_write_failure_still_204(client, monkeypatch) -> None:
 def test_no_event_ever_carries_who_or_which_assessment(client, payload, recorded_events, monkeypatch) -> None:
     """Accounts: the event log gets no user id, email, assessment id or typed text."""
     from conftest import TEST_USER
-    import summary
+    from app.services import summary
 
     async def fake_generate(_facts):
         return None

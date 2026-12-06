@@ -7,12 +7,12 @@ import httpx
 import pandas as pd
 import pytest
 
-import db
-import health
-import market_data
-import summary
+from app.db import session as db
+from app.routers import health
+from app.services import market_data
+from app.services import summary
 from conftest import ORIGIN
-from db import make_engine
+from app.db.session import make_engine
 from test_db_outage import PASSWORD, closed_port, silent_server  # noqa: F401
 
 CODES = {
@@ -114,7 +114,7 @@ def test_real_engine_against_dead_database(server, request, anon, monkeypatch, c
         make_engine(f"postgresql+asyncpg://asset-management:{PASSWORD}@127.0.0.1:{port}/asset-management",
                     connect_timeout=0.5, command_timeout=0.5, pool_timeout=0.5),
     )
-    import config
+    from app.core import config
 
     monkeypatch.setattr(config, "DB_CONNECT_TIMEOUT", 1)
     started = time.monotonic()

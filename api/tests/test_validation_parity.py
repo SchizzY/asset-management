@@ -12,7 +12,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
-from schemas import AssessmentRequest
+from app.schemas import AssessmentRequest
 
 CONTRACT = json.loads(
     (Path(__file__).resolve().parents[2] / "contracts" / "assessment-validation.json").read_text()

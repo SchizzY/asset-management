@@ -16,9 +16,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 WORKDIR /srv/api
 COPY --from=build /srv/api/.venv .venv
 ENV PATH=/srv/api/.venv/bin:$PATH PYTHONUNBUFFERED=1
-# The code looks for these one directory above itself, as in the repo.
+# The code looks for these at the repo root, three folders above app/services/.
 COPY --from=repo universe.json snapshot.json /srv/
 COPY . .
 USER app
 EXPOSE 8001
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

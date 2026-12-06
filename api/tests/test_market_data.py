@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import market_data as md
+from app.services import market_data as md
 
 LAST = pd.Timestamp("2026-12-01")
 

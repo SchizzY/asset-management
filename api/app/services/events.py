@@ -20,8 +20,8 @@ import asyncio
 import logging
 import uuid
 
-import db
-from models import Event
+from app.db import session as db
+from app.db.models import Event
 
 log = logging.getLogger("asset-management.events")
 

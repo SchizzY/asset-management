@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from schemas import AssessmentResult
+from app.schemas import AssessmentResult
 
 log = logging.getLogger("asset-management.summary")
 

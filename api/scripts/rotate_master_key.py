@@ -27,7 +27,7 @@ from dotenv import load_dotenv  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine  # noqa: E402
 
-import crypto  # noqa: E402
+from app.core import crypto  # noqa: E402
 
 
 async def rotate(conn: AsyncConnection, ring: crypto.Keyring) -> int:

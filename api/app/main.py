@@ -1,4 +1,4 @@
-"""API entry point. Run with: poetry run uvicorn main:app --reload --env-file .env"""
+"""API entry point. Run with: poetry run uvicorn app.main:app --reload --env-file .env"""
 
 import logging
 from collections.abc import AsyncIterator
@@ -12,13 +12,13 @@ from sqlalchemy import exc as sa_exc
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-import config
-import events
-import db
-from health import router as health_router
-from router import router
-from schemas import AssessmentRequest
-from security import HeaderGuardMiddleware
+from app.core import config
+from app.services import events
+from app.db import session as db
+from app.routers.health import router as health_router
+from app.routers.assessments import router
+from app.schemas import AssessmentRequest
+from app.core.security import HeaderGuardMiddleware
 
 # App loggers (asset-management.*) print alongside uvicorn's own log lines.
 logging.basicConfig(

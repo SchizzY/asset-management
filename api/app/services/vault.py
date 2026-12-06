@@ -11,10 +11,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import config
-import crypto
-import personal
-from models import Assessment, ErasedUser, UserKey
+from app.core import config
+from app.core import crypto
+from app.services import personal
+from app.db.models import Assessment, ErasedUser, UserKey
 
 log = logging.getLogger("asset-management.vault")
 

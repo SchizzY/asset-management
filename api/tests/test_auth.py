@@ -12,9 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-import auth
+from app.core import auth
 from conftest import API_KEY, ISSUER
-from main import app
+from app.main import app
 
 KID = "test-key-1"
 USER = "GfhdzRodbrwHq3c8XkTb2uPZy0aLmN4s"

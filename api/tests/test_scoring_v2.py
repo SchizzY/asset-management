@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-import scoring
-from scoring import PROFILES, V2, Answers
+from app.services import scoring
+from app.services.scoring import PROFILES, V2, Answers
 from tests.test_scoring import AS_OF, EXAMPLES, HIGH_CAPACITY, ORDER, TOLERANCE_QS, answers
 
 

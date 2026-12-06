@@ -16,12 +16,12 @@ from datetime import date
 from functools import cache
 from pathlib import Path
 
-from scoring import PROFILES
-from scoring import VERSION as SCORING_VERSION
+from app.services.scoring import PROFILES
+from app.services.scoring import VERSION as SCORING_VERSION
 
 VERSION = "recommendation_v1"
 
-UNIVERSE_PATH = Path(__file__).resolve().parent.parent / "universe.json"
+UNIVERSE_PATH = Path(__file__).resolve().parents[3] / "universe.json"  # the repo root
 
 # Sleeves in display order. Equity is split 60/30/10 US / developed ex-US / emerging in every profile.
 SLEEVES = (

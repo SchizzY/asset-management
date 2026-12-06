@@ -8,18 +8,18 @@ from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import config
-import events
-import market_data
-import recommendation
-import scoring
-import stats
-import summary
-import vault
-from auth import current_admin, current_user
-from db import deadline, get_session, get_unscoped_session
-from models import Assessment, AssessmentSummary, UserKey
-from schemas import (
+from app.core import config
+from app.services import events
+from app.services import market_data
+from app.services import recommendation
+from app.services import scoring
+from app.services import stats
+from app.services import summary
+from app.services import vault
+from app.core.auth import current_admin, current_user
+from app.db.session import deadline, get_session, get_unscoped_session
+from app.db.models import Assessment, AssessmentSummary, UserKey
+from app.schemas import (
     INPUT_VERSION,
     AssessmentCreated,
     AssessmentListItem,

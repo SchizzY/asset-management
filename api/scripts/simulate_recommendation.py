@@ -15,8 +15,8 @@ from pathlib import Path
 API = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(API))
 
-import recommendation as rec  # noqa: E402
-from scoring import PROFILES  # noqa: E402
+from app.services import recommendation as rec  # noqa: E402
+from app.services.scoring import PROFILES  # noqa: E402
 
 SHORT = dict(zip(PROFILES, ("Cons", "ModCons", "Bal", "Growth", "Aggr"), strict=True))
 # Each profile, plus Conservative capped by a short-horizon limit (the cash-heavy variant).

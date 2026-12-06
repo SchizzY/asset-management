@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # api/
 from statistics import NormalDist
 
 import numpy as np
-import scoring as v1
+from app.services import scoring as v1
 P, CW, TW = v1.POINTS, v1.CAPACITY_WEIGHTS, v1.TOLERANCE_WEIGHTS
 N, RHO = 400_000, 0.5
 nd = NormalDist()

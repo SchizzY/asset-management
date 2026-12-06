@@ -74,7 +74,7 @@ import yfinance as yf
 
 log = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[3]  # api/app/services/ -> repo root
 SNAPSHOT_PATH = REPO_ROOT / "snapshot.json"
 UNIVERSE_PATH = REPO_ROOT / "universe.json"
 

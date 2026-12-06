@@ -5,7 +5,7 @@ Locally these come from api/.env via `uvicorn --env-file .env` (see .env.example
 
 import os
 
-import crypto
+from app.core import crypto
 
 
 def _list(name: str, default: str) -> list[str]:

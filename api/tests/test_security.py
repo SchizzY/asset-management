@@ -125,7 +125,7 @@ def test_key_checked_before_body(anon) -> None:
 def test_requires_api_key_at_startup(monkeypatch) -> None:
     import importlib
 
-    import config
+    from app.core import config
 
     monkeypatch.setenv("API_KEY", "short")
     try:

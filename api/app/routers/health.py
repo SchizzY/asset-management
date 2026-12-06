@@ -36,14 +36,14 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-import config
-import db
-import market_data
-import recommendation
-import scoring
-import summary
-from auth import current_admin
-from schemas import INPUT_VERSION
+from app.core import config
+from app.db import session as db
+from app.services import market_data
+from app.services import recommendation
+from app.services import scoring
+from app.services import summary
+from app.core.auth import current_admin
+from app.schemas import INPUT_VERSION
 
 log = logging.getLogger("asset-management.health")
 
