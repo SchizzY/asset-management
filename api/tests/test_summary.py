@@ -163,3 +163,29 @@ def test_generate_without_a_key_returns_none(monkeypatch):
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     assert asyncio.run(summary.generate({"funds": []})) is None
+
+
+def test_the_prompt_for_this_version_is_a_file():
+    import re
+
+    assert summary.SYSTEM_PROMPT.strip()
+    assert summary.SYSTEM_PROMPT == (summary.PROMPTS_DIR / f"{summary.PROMPT_VERSION}.md").read_text()
+    versions = [p.name for p in summary.PROMPTS_DIR.glob("*.md") if p.name != "README.md"]
+    assert f"{summary.PROMPT_VERSION}.md" in versions
+    assert all(re.fullmatch(r"summary_v\d+\.md", name) for name in versions), versions
+
+
+# Released prompts, by sha256 of the file. Stored summaries name their version, so a
+# released file never changes: a new prompt is a new file (app/prompts/README.md).
+RELEASED_PROMPTS = {
+    "summary_v2": "e7786cde2c6e91136add4dc86f03cd46d9671cf14aa70fea49a383af051984fa",
+}
+
+
+def test_released_prompts_are_never_edited():
+    import hashlib
+
+    assert summary.PROMPT_VERSION in RELEASED_PROMPTS
+    for version, sha in RELEASED_PROMPTS.items():
+        data = (summary.PROMPTS_DIR / f"{version}.md").read_bytes()
+        assert hashlib.sha256(data).hexdigest() == sha, f"{version}.md was edited"
