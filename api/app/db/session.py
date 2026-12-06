@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from fastapi import Depends
 from sqlalchemy import event
@@ -128,7 +128,7 @@ def scope_to_user(session: AsyncSession, user_id: str) -> None:
         connection.exec_driver_sql("SELECT set_config('app.user_id', $1, true)", (user_id,))
 
 
-async def get_session(user_id: str = Depends(current_user)) -> AsyncIterator[AsyncSession]:
+async def get_session(user_id: str = Depends(current_user)) -> AsyncGenerator[AsyncSession, None]:
     """FastAPI dependency: one session per request, scoped to the signed-in user and
     rolled back on error. A request without a valid token gets 401 before any
     database work."""
@@ -141,7 +141,7 @@ async def get_session(user_id: str = Depends(current_user)) -> AsyncIterator[Asy
             raise
 
 
-async def get_unscoped_session() -> AsyncIterator[AsyncSession]:
+async def get_unscoped_session() -> AsyncGenerator[AsyncSession, None]:
     """A session with no user set, for /stats (it reads only the events table).
     Row-level security shows it no assessments at all."""
     async with SessionLocal() as session:

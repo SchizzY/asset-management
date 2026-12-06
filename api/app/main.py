@@ -1,7 +1,7 @@
 """API entry point. Run with: poetry run uvicorn app.main:app --reload --env-file .env"""
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -29,7 +29,7 @@ log = logging.getLogger("asset-management.api")
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     await db.check_login(db.engine)  # refuses to start as the owner: RLS would be off
     yield
     await db.engine.dispose()

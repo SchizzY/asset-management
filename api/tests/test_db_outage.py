@@ -9,7 +9,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 
 import pytest
 from sqlalchemy import exc as sa_exc
@@ -23,7 +23,7 @@ PASSWORD = "s3cret-pw"
 
 
 @pytest.fixture
-def silent_server() -> Iterator[int]:
+def silent_server() -> Generator[int, None, None]:
     """Accepts TCP connections and never replies, like a hung or overloaded Postgres."""
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
