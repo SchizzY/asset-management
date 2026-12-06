@@ -18,7 +18,7 @@ def stored(client, payload):
 
 @pytest.fixture
 def given(client, stored):
-    from app.routers.assessments import _load  # noqa: F401  (the same facts the endpoint builds)
+    from app.controllers.assessments import load  # noqa: F401  (the same facts the endpoint builds)
     from app.schemas import AssessmentResult
 
     return summary.facts(AssessmentResult.model_validate(client.get(f"/assessments/{stored}").json()))

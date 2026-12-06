@@ -13,12 +13,11 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.core import config
-from app.services import events
-from app.db import session as db
-from app.routers.health import router as health_router
-from app.routers.assessments import router
-from app.schemas import AssessmentRequest
 from app.core.security import HeaderGuardMiddleware
+from app.db import session as db
+from app.routers import assessments, health, stats
+from app.schemas import AssessmentRequest
+from app.services import events
 
 # App loggers (asset-management.*) print alongside uvicorn's own log lines.
 logging.basicConfig(
@@ -37,8 +36,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Asset Management API", lifespan=lifespan)
-app.include_router(router)
-app.include_router(health_router)
+app.include_router(assessments.router)
+app.include_router(stats.router)
+app.include_router(health.router)
 
 
 # Field names (camelCase aliases) the API knows. Anything else in an error location

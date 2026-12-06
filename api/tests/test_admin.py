@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.core import auth
 from app.core import config
-from app.routers import health
+from app.controllers import health
 from app.services import market_data
 from app.services import summary
 from conftest import API_KEY

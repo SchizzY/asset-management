@@ -1156,7 +1156,7 @@ def test_a_user_with_no_rows_sees_an_empty_list_not_someone_elses() -> None:
 
 
 def test_the_list_is_capped_at_the_newest_50() -> None:
-    from app.routers.assessments import LIST_LIMIT
+    from app.controllers.assessments import LIST_LIMIT
 
     async def work(conn):
         ids = await _rows_for(conn, USER_A, LIST_LIMIT + 5)

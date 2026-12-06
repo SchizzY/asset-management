@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from app.db import session as db
-from app.routers import health
+from app.controllers import health
 from app.services import market_data
 from app.services import summary
 from conftest import ORIGIN
