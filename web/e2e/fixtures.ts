@@ -34,7 +34,7 @@ export async function seedDraft(page: Page, state: unknown) {
   await page.reload();
 }
 
-/** What POST /assessments returns (see AssessmentCreated in api/schemas.py). */
+/** What POST /assessments returns (see AssessmentCreated in api/app/schemas). */
 export const CREATED = {
   id: "00000000-0000-4000-8000-000000000000",
   message: "assessments",

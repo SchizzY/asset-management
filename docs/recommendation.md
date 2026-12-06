@@ -1,6 +1,6 @@
 # Portfolio recommendation — `recommendation_v1`
 
-Code: [`api/recommendation.py`](../api/recommendation.py). Tests: [`api/tests/test_recommendation.py`](../api/tests/test_recommendation.py).
+Code: [`api/app/services/recommendation.py`](../api/app/services/recommendation.py). Tests: [`api/tests/test_recommendation.py`](../api/tests/test_recommendation.py).
 Printout of every portfolio: `api/.venv/bin/python api/scripts/simulate_recommendation.py` (calls the real module).
 Accepted 2026-12-04 (walked through with the owner; replaces the 2026-12-03 one-click acceptance). Any change to a number, filter or tie-break below means a new version
 (`recommendation_v2`), never an edit of v1. Every stored assessment records the version that produced it.

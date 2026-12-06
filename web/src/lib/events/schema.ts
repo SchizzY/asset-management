@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // The only events the browser may report; the API checks the same list (EventIn in
-// api/schemas.py). Codes only: never answers, notes or anything about the person.
+// api/app/schemas). Codes only: never answers, notes or anything about the person.
 const visitId = z.uuid();
 
 export const browserEvent = z.discriminatedUnion("type", [

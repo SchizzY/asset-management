@@ -134,6 +134,10 @@ The model explains a result that is already final; it can't change the profile
 or the funds. If OpenRouter is down, the key is missing, or the answer fails the
 check, nothing is stored or shown, and a later visit can try again.
 
+The system prompt is a file, one per version: `api/app/prompts/summary_v2.md`
+(the name is `PROMPT_VERSION`). A released version is never edited; a new prompt is
+a new file, so every stored summary still names the exact prompt that wrote it.
+
 ## 4. When something is down
 
 ```mermaid
@@ -178,7 +182,7 @@ flowchart LR
 ```
 
 `inputs` is `{}` on new rows: the answers exist only inside `personal`
-(`api/personal.py` lists every field). With the user's key the API merges the two
+(`api/app/services/personal.py` lists every field). With the user's key the API merges the two
 back, so the stored record still equals a fresh `to_record()`.
 
 Database checks (added `NOT VALID`, so they bind new rows only) require every
@@ -199,7 +203,7 @@ both scoring and recommendation.
 - The **API** logs in as `asset_management_app` (`api/scripts/create_app_role.sql`; later
   tables get `SELECT` and `INSERT` through default privileges). It **refuses** a
   login that row-level security doesn't apply to (the owner, a superuser or a
-  `BYPASSRLS` role): at startup, and on every new pooled connection (`api/db.py`).
+  `BYPASSRLS` role): at startup, and on every new pooled connection (`api/app/db/session.py`).
 - Even the owner can't `UPDATE`, `DELETE` or `TRUNCATE` assessments, their
   AI summaries or events: triggers reject them.
 - The browser never sees the API key; it only talks to the Next server, which
@@ -214,7 +218,7 @@ codes only (no hosts, URLs, versions or error text), never call Yahoo or
 OpenRouter, and are cheap enough to poll every few seconds. The field names and
 codes are a stable contract (the /stats page reads them); add codes, don't rename.
 
-**API `GET /health`** (`api/health.py`). The header guard skips only the key
+**API `GET /health`** (`api/app/routers/health.py`, checks in `api/app/controllers/health.py`). The header guard skips only the key
 check, for `GET` on exactly `/health`; host and origin checks still apply.
 
 ```json
@@ -377,13 +381,13 @@ reset (it would need an email service), and the sign-in page says so.
 - **The API learns who the user is from a token, not a header we trust.** For each
   call the Next server asks Better Auth for a 15-minute EdDSA token carrying only
   `sub`, `iss`, `aud` (`asset-management-api`), `iat` and `exp`, and sends it as
-  `Authorization: Bearer` next to the API key. `api/auth.py` checks the signature
+  `Authorization: Bearer` next to the API key. `api/app/core/auth.py` checks the signature
   against `/api/auth/jwks` (fetched on first use, cached, one refetch on an unknown
   key id), the issuer, the audience and the expiry, with the algorithm fixed to
   EdDSA. A leaked API key alone can't impersonate anyone. Tokens never reach the
   browser: they're minted in-process, and Better Auth's `/api/auth/token` route is
   switched off (`disabledPaths`).
-- **Row-level security** (migration 0006): `api/db.py` sets `app.user_id` at the
+- **Row-level security** (migration 0006): `api/app/db/session.py` sets `app.user_id` at the
   start of every transaction (`after_begin`; local to the transaction, so a pooled
   connection never carries it to the next request). The policies show the API
   login only rows whose `user_id` matches, for assessments and, through a join,
@@ -405,7 +409,7 @@ reset (it would need an email service), and the sign-in page says so.
 
 An assessment is permanent, yet a customer may ask us to delete their data. Both
 hold because each customer's personal answers are **locked with their own key**, and
-deleting the account throws the key away (`api/crypto.py`, `personal.py`,
+deleting the account throws the key away (`api/app/core/crypto.py`, `personal.py`,
 `vault.py`; migrations 0007 and 0008).
 
 - `DATA_MASTER_KEY` (API only, never in the database) wraps a random 32-byte data
@@ -458,7 +462,7 @@ next page load. A failed lookup counts as "not an admin".
 server proves it. Right after `currentAdmin` succeeds it mints a 60-second token
 with Better Auth's in-process `signJWT` (server-only: it has no HTTP route), same
 signing key as customers' tokens, but audience `asset-management-admin` instead of
-`asset-management-api`. `api/auth.py`'s `current_admin` checks it like a customer token
+`asset-management-api`. `api/app/core/auth.py`'s `current_admin` checks it like a customer token
 (EdDSA signature, issuer, expiry, `sub`) but with that audience. The audiences keep
 the two apart: a customer's token is refused as an admin's and the reverse. A
 leaked API key alone is not enough; nothing a browser can reach mints either kind.
@@ -484,3 +488,21 @@ leaked API key alone is not enough; nothing a browser can reach mints either kin
 Never shown: a secret's value, database URLs, anyone's answers, emails or other
 per-user data. The Playwright test reads every secret in `.env.local` and checks
 that none is in the page's HTML.
+
+## 14. API code layout
+
+`api/app/`, run as `uvicorn app.main:app` from `api/`:
+
+| Folder | What's in it |
+| --- | --- |
+| `main.py` | The FastAPI app: routers, error handlers (422 without echoed values, 503 when the database is down), middleware. |
+| `routers/` | HTTP only, one file per area: paths, parameters, status codes. `assessments.py` (`/assessments`, `/me/data-key`), `stats.py` (`/stats`, `/events`), `health.py` (`/health`, `/admin/status`, `/`). |
+| `controllers/` | What each route does: load the row, check access or erasure, call the services, build the response. |
+| `services/` | The business logic: `scoring.py`, `recommendation.py`, `market_data.py`, `summary.py`, `events.py`, `stats.py` (the /stats SQL), `vault.py` and `personal.py` (the locked personal part). |
+| `prompts/` | The AI summary's system prompt, one file per version. |
+| `db/` | `models.py` (tables) and `session.py` (engine, per-request sessions, row-level security). |
+| `schemas/` | Request and response models (pydantic). |
+| `core/` | `config.py` (settings), `auth.py` (tokens), `security.py` (API key and header guard), `crypto.py` (keys). |
+
+Migrations (`api/migrations/`), scripts (`api/scripts/`) and tests (`api/tests/`)
+sit beside `app/`.

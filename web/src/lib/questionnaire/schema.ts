@@ -23,7 +23,7 @@ const choice = <V extends string>(o: readonly { value: V }[]) =>
 // and parsed to numbers on submit. Commas and spaces are ignored.
 export const parseAmount = (s: string) => Number(s.replace(/[,\s]/g, ""));
 const amountPattern = /^\d[\d,\s]*(\.\d{1,2})?$/;
-// Same sanity ceiling as the API (api/schemas.py MAX_AMOUNT); not a product limit.
+// Same sanity ceiling as the API (api/app/schemas MAX_AMOUNT); not a product limit.
 const MAX_AMOUNT = 1_000_000_000_000;
 const tooLarge = "That amount is too large. Please check it.";
 // Control characters other than tab / newline / carriage return, as the API rejects.

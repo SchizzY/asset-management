@@ -7,7 +7,7 @@ import { adminToken } from "./role";
 
 const UPSTREAM_TIMEOUT_MS = 5_000;
 
-/** GET /admin/status on the API (api/health.py). Times are ISO, since the API started. */
+/** GET /admin/status on the API (api/app/controllers/health.py). Times are ISO, since the API started. */
 export type ApiStatus = {
   startedAt: string;
   checks: {

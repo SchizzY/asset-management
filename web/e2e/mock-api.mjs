@@ -38,7 +38,7 @@ const EMPTY = {
   summaries: { total: 0, shown: 0, rejected: 0, unavailable: 0, shownPct: null, rejectedPct: null, unavailablePct: null },
 };
 
-// What GET /admin/status answers (api/health.py).
+// What GET /admin/status answers (api/app/controllers/health.py).
 const ADMIN_STATUS = {
   startedAt: "2026-12-04T10:00:00+00:00",
   checks: { database: "ok", market_data: "snapshot", ai_summary: "not_configured" },

@@ -1,6 +1,6 @@
 """Print recommendation_v1 over all 5 profiles (+ the short-horizon variant) x 8 exclusion combos (docs/recommendation.md).
 
-Calls the real api/recommendation.py, so the printout can't drift from the code. Run from the
+Calls the real api/app/services/recommendation.py, so the printout can't drift from the code. Run from the
 repo root:
 
     api/.venv/bin/python api/scripts/simulate_recommendation.py

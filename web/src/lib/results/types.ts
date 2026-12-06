@@ -1,4 +1,4 @@
-// Shape of GET /assessments/{id} (AssessmentResult in api/schemas.py).
+// Shape of GET /assessments/{id} (AssessmentResult in api/app/schemas).
 
 export type Profile =
   | "conservative"
@@ -70,7 +70,7 @@ export type Summary = {
   createdAt: string | null;
 };
 
-/** One row of GET /assessments (AssessmentListItem in api/schemas.py). */
+/** One row of GET /assessments (AssessmentListItem in api/app/schemas). */
 export type AssessmentListItem = {
   id: string;
   createdAt: string;

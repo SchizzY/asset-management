@@ -2,7 +2,7 @@ import { getSummary } from "@/lib/results/api";
 import { day } from "@/lib/results/copy";
 
 // "In plain words": an AI model's short reading of the result above, written once
-// from facts our code calculated and checked before it is shown (api/summary.py).
+// from facts our code calculated and checked before it is shown (api/app/services/summary.py).
 // It streams in after the rest of the page; if there is none, the section is absent.
 
 export async function AiSummary({ params }: { params: Promise<{ id: string }> }) {

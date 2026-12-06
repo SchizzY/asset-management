@@ -9,7 +9,7 @@ export const FUNNEL_LABEL: Record<FunnelStepCode, string> = {
   submitted: "Submitted their answers",
 };
 
-/** Short names for the rule that capped a profile (codes from api/scoring.py). */
+/** Short names for the rule that capped a profile (codes from api/app/services/scoring.py). */
 export const LIMIT_LABEL: Record<string, string> = {
   short_horizon: "Needs the money within 2 years",
   medium_horizon: "Needs the money within 2 to 5 years",

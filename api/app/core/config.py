@@ -46,7 +46,7 @@ DB_POOL_TIMEOUT = float(os.environ.get("DB_POOL_TIMEOUT", 2))  # waiting for a f
 # Hard limit on a whole request's database work. Needed because the per-query
 # timeout isn't always enough: after a timeout asyncpg sends a cancel request,
 # and SQLAlchemy's connection check then waits for it, which never finishes if
-# the server has gone silent. See _abort_connection in db.py.
+# the server has gone silent. See _abort_connection in db/session.py.
 DB_REQUEST_TIMEOUT = float(os.environ.get("DB_REQUEST_TIMEOUT", 6))
 
 # The /stats page (usage and failure counts). Off unless set: GET /stats is a 404.

@@ -35,7 +35,7 @@ psql -d asset-management -v auth_password='…' -f scripts/create_auth_role.sql 
 **2. API** (port 8001):
 
 ```sh
-cd api && poetry run uvicorn main:app --env-file .env --port 8001
+cd api && poetry run uvicorn app.main:app --env-file .env --port 8001
 ```
 
 Optional: add `OPENROUTER_API_KEY` to `api/.env` for the "In plain words" AI

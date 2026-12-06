@@ -1,7 +1,7 @@
 # Risk scoring — `scoring_v2` design
 
 **Status:** signed off 2026-12-03 and **live**: new assessments are scored with v2 (`scoring.CURRENT`).
-Code: [`api/scoring.py`](../api/scoring.py) (`V2`). Tests: [`api/tests/test_scoring_v2.py`](../api/tests/test_scoring_v2.py).
+Code: [`api/app/services/scoring.py`](../api/app/services/scoring.py) (`V2`). Tests: [`api/tests/test_scoring_v2.py`](../api/tests/test_scoring_v2.py).
 [`scoring_v1`](scoring.md) stays in the same module unchanged, so a stored assessment is always re-scored with
 the version recorded on it (`scoring.get_version`, which refuses unknown versions).
 
@@ -84,6 +84,6 @@ The 22 examples in `api/tests/test_scoring.py` keep v1 labels except:
 | `simulate_neutral.py` | Stress test that enumerates all 44M answer combinations |
 | `examples.py` | Scores the 22 example customers under v2 |
 
-The scripts compute v2 independently of `api/scoring.py` (only the points and weights are shared), so they
+The scripts compute v2 independently of `api/app/services/scoring.py` (only the points and weights are shared), so they
 double as a cross-check: `examples.py` agrees with `test_scoring_v2.py` on all 22 customers. The cut-off
 constants are pinned in the tests; re-run `calibrate_cutoffs.py` to regenerate them.

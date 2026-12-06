@@ -1,4 +1,4 @@
-// GET /stats (StatsOut in api/schemas.py).
+// GET /stats (StatsOut in api/app/schemas).
 
 export type FunnelStepCode = "started" | "part_a" | "part_b" | "part_c" | "review" | "submitted";
 

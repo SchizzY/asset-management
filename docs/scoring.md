@@ -3,7 +3,7 @@
 > **Superseded for new assessments by [`scoring_v2`](scoring_v2.md).** v1 is kept unchanged so assessments
 > already scored with it can be explained and re-scored exactly.
 
-Code: [`api/scoring.py`](../api/scoring.py). Tests: [`api/tests/test_scoring.py`](../api/tests/test_scoring.py).
+Code: [`api/app/services/scoring.py`](../api/app/services/scoring.py). Tests: [`api/tests/test_scoring.py`](../api/tests/test_scoring.py).
 Agreed on 2026-12-03. Changing any number below means a new version (`scoring_v2`), never an edit of v1:
 every stored assessment records the version that produced it.
 
