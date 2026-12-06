@@ -227,9 +227,9 @@ check, for `GET` on exactly `/health`; host and origin checks still apply.
 
 | field | codes | meaning |
 |---|---|---|
-| `status` | `ok` / `degraded` / `down` | `down` (HTTP 503) only when the database is; `degraded` (200) when figures come from the snapshot or the AI summary is cooling down |
+| `status` | `ok` / `degraded` / `down` | `down` (HTTP 503) only when the database is; `degraded` (200) when any figures come from the snapshot (`mixed` or `snapshot`) or the AI summary is cooling down |
 | `database` | `ok` / `down` | `SELECT 1` within `DB_CONNECT_TIMEOUT` (2 s); reused for 2 s, one check at a time |
-| `market_data` | `live` / `snapshot` / `unknown` | outcome of the last attempt to reach Yahoo; `unknown` before the first |
+| `market_data` | `live` / `mixed` / `snapshot` / `unknown` | what the last attempt to reach Yahoo gave: live figures for every ticker, for some, or none (error, timeout, empty answer or cooldown); `unknown` before the first |
 | `ai_summary` | `ready` / `cooling_down` / `not_configured` | no `OPENROUTER_API_KEY` is `not_configured`, which is not a fault |
 
 **Web `GET /api/health`** calls the API's `/health` (2 s timeout) and is always

@@ -14,11 +14,12 @@ from app.services import summary
 from conftest import ORIGIN
 from app.db.session import make_engine
 from test_db_outage import PASSWORD, closed_port, silent_server  # noqa: F401
+from test_market_data import frame, old_fund
 
 CODES = {
     "status": {"ok", "degraded", "down"},
     "database": {"ok", "down"},
-    "market_data": {"live", "snapshot", "unknown"},
+    "market_data": {"live", "mixed", "snapshot", "unknown"},
     "ai_summary": {"ready", "cooling_down", "not_configured"},
 }
 
@@ -155,16 +156,39 @@ def test_concurrent_checks_share_one_query(database) -> None:
 # ---- market data: the last attempt's outcome, never a new call ----
 
 
-def fetch_with(monkeypatch, download) -> None:
+REAL_GET_METRICS = market_data.get_metrics  # conftest's no_network_prices replaces it
+
+
+def fetch_with(monkeypatch, download, tickers=("VTI",)) -> None:
     monkeypatch.setattr(market_data, "_download", download)
-    asyncio.run(market_data._fetch(["VTI"]))
+    asyncio.run(REAL_GET_METRICS(list(tickers)))
+
+
+def closes(*tickers: str) -> pd.DataFrame:
+    """_download's shape: daily closes, one column per ticker."""
+    return frame({t: old_fund() for t in tickers})["Close"]
 
 
 def test_market_data_live_after_a_good_fetch(anon, database, monkeypatch) -> None:
-    fetch_with(monkeypatch, lambda tickers: pd.DataFrame())
+    fetch_with(monkeypatch, lambda tickers: closes("VTI", "BND"), ("VTI", "BND"))
     res = anon.get("/health").json()
     assert res == {"status": "ok", "checks": {
         "database": "ok", "market_data": "live", "ai_summary": "not_configured"}}
+
+
+def test_market_data_mixed_after_a_partial_answer_is_degraded(anon, database, monkeypatch) -> None:
+    fetch_with(monkeypatch, lambda tickers: closes("VTI"), ("VTI", "BND"))
+    res = anon.get("/health")
+    assert res.status_code == 200
+    assert res.json()["status"] == "degraded"
+    assert res.json()["checks"]["market_data"] == "mixed"
+
+
+def test_market_data_snapshot_after_an_empty_answer_is_degraded(anon, database, monkeypatch) -> None:
+    fetch_with(monkeypatch, lambda tickers: pd.DataFrame())
+    res = anon.get("/health").json()
+    assert res["status"] == "degraded"
+    assert res["checks"]["market_data"] == "snapshot"
 
 
 def test_market_data_snapshot_after_a_failure_is_degraded(anon, database, monkeypatch) -> None:
@@ -180,9 +204,10 @@ def test_market_data_snapshot_after_a_failure_is_degraded(anon, database, monkey
 
 
 def test_market_data_snapshot_during_cooldown(anon, database, monkeypatch) -> None:
-    fetch_with(monkeypatch, lambda tickers: pd.DataFrame())
+    fetch_with(monkeypatch, lambda tickers: closes("VTI"))
+    assert anon.get("/health").json()["checks"]["market_data"] == "live"
     monkeypatch.setattr(market_data, "_cooldown_until", time.monotonic() + 60)
-    asyncio.run(market_data._fetch(["VTI"]))  # skipped: provider_cooldown
+    asyncio.run(REAL_GET_METRICS(["VTI", "BND"]))  # BND skipped: provider_cooldown
     assert anon.get("/health").json()["checks"]["market_data"] == "snapshot"
 
 

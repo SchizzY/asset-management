@@ -12,12 +12,16 @@ The response holds short codes only: no hosts, URLs, versions or error text.
 
     {"status": "ok" | "degraded" | "down",
      "checks": {"database": "ok" | "down",
-                "market_data": "live" | "snapshot" | "unknown",
+                "market_data": "live" | "mixed" | "snapshot" | "unknown",
                 "ai_summary": "ready" | "cooling_down" | "not_configured"}}
 
-status is "down" (HTTP 503) only when the database is; "degraded" (200) when
-figures are coming from the snapshot or the AI summary is cooling down after a
-failure; otherwise "ok" (200). A missing AI key is a choice, not a fault.
+market_data is what customers got on the last attempt to reach Yahoo: "live" if
+every ticker asked for got live figures, "mixed" if only some did, "snapshot" if
+none did (error, timeout, empty answer or cooldown), "unknown" before any attempt.
+
+status is "down" (HTTP 503) only when the database is; "degraded" (200) when any
+figures came from the snapshot ("mixed" or "snapshot") or the AI summary is cooling
+down after a failure; otherwise "ok" (200). A missing AI key is a choice, not a fault.
 
 GET / answers a fixed hello (a quick "is it up" by hand; it needs the API key).
 

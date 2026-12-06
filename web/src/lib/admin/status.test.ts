@@ -60,6 +60,17 @@ test("health: the API's codes in plain words", () => {
   ]);
 });
 
+test("health: fund prices say live, partly saved or saved", () => {
+  const prices = (market_data: ApiStatus["checks"]["market_data"]) =>
+    healthRows({ kind: "ok", status: { ...STATUS, checks: { ...STATUS.checks, market_data } } }).find(
+      (r) => r.part === "Fund prices",
+    );
+  expect(prices("live")).toMatchObject({ state: "ok", detail: expect.stringMatching(/^Live from Yahoo/) });
+  expect(prices("mixed")).toMatchObject({ state: "warning", detail: expect.stringMatching(/^Partly saved prices/) });
+  expect(prices("snapshot")).toMatchObject({ state: "warning", detail: expect.stringMatching(/^Using saved prices/) });
+  expect(prices("unknown")?.state).toBe("unknown");
+});
+
 test("health: when the API doesn't answer, the rest is unknown", () => {
   const rows = healthRows({ kind: "unreachable" });
   expect(rows.map((r) => r.state)).toEqual(["ok", "problem", "unknown", "unknown", "unknown"]);

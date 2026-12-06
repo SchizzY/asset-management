@@ -202,6 +202,7 @@ def test_all_live(download):
     assert len(download.calls) == 1  # one batched call
     assert download.calls[0][0] == ["BND", "VTI"]
     assert download.calls[0][1]["period"] == "3y"
+    assert md.last_source() == "live"
 
 
 def test_timeout_falls_back_to_snapshot(download, monkeypatch):
@@ -222,6 +223,9 @@ def test_exception_falls_back_to_snapshot(download):
     assert data.source == "snapshot"
     assert data.by_ticker["VTI"].reason == "error"
     assert data.by_ticker["VTI"].last_close == 372.84
+    assert md.last_source() == "snapshot"
+    assert md.last_times()["last_live_at"] is None
+    assert md.last_times()["last_fallback_at"]
 
 
 def test_last_live_and_fallback_times_for_the_admin_page(download):
@@ -262,6 +266,10 @@ def test_partial_success_is_mixed(download):
         "SGOV": ("snapshot", "no_data"),
     }
     assert list(data.by_ticker) == ["VTI", "BND", "GLD", "SGOV"]
+    # Yahoo answered, so no cooldown, but customers didn't get live figures for all.
+    assert md.last_source() == "mixed"
+    assert md.last_times()["last_live_at"] and md.last_times()["last_fallback_at"]
+    assert md._cooldown_until == 0.0
 
 
 def test_unknown_ticker_is_null_with_reason(download):
@@ -276,8 +284,22 @@ def test_unknown_ticker_is_null_with_reason(download):
 
 def test_empty_download_result(download):
     download.result = pd.DataFrame()
-    data = run(["VTI"])
-    assert data.by_ticker["VTI"].reason == "no_data"
+    data = run(["VTI", "BND"])
+    assert data.source == "snapshot"
+    assert {(m.source, m.reason) for m in data.by_ticker.values()} == {("snapshot", "no_data")}
+    # Counts as a provider failure, like an exception.
+    assert md.last_source() == "snapshot"
+    assert md.last_times()["last_live_at"] is None
+    assert md.last_times()["last_fallback_at"]
+    download.result = frame({"VTI": old_fund()})
+    assert run(["VTI"]).by_ticker["VTI"].reason == "provider_cooldown"
+    assert len(download.calls) == 1
+
+
+def test_unknown_ticker_counts_as_not_live(download):
+    download.result = frame({"VTI": old_fund()})
+    run(["VTI", "NOPE"])
+    assert md.last_source() == "mixed"
 
 
 # ---------- cache ----------
@@ -303,8 +325,8 @@ def test_cache_expires(download, monkeypatch):
 
 
 def test_fallbacks_are_not_cached(download):
-    download.result = pd.DataFrame()
-    run(["VTI"])
+    download.result = frame({"BND": old_fund()})
+    run(["VTI", "BND"])  # VTI: no_data in a non-empty answer, so no cooldown
     download.result = frame({"VTI": old_fund()})
     assert run(["VTI"]).by_ticker["VTI"].source == "live"
 

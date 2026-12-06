@@ -12,7 +12,7 @@ export type ApiStatus = {
   startedAt: string;
   checks: {
     database: "ok" | "down";
-    market_data: "live" | "snapshot" | "unknown";
+    market_data: "live" | "mixed" | "snapshot" | "unknown";
     ai_summary: "ready" | "cooling_down" | "not_configured";
   };
   versions: { scorer: string; recommender: string; summaryPrompt: string; input: number };

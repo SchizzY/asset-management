@@ -66,7 +66,7 @@ async def health() -> JSONResponse:
     checks = await _checks()
     if checks["database"] == "down":
         status, code = "down", 503
-    elif checks["market_data"] == "snapshot" or checks["ai_summary"] == "cooling_down":
+    elif checks["market_data"] in ("mixed", "snapshot") or checks["ai_summary"] == "cooling_down":
         status, code = "degraded", 200
     else:
         status, code = "ok", 200

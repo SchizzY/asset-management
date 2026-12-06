@@ -46,7 +46,7 @@ no market-data call; prices are fetched each time a result is opened.
 - If Yahoo errors, times out, or returns no or too little data for a ticker, that
   ticker's figures come from snapshot.json, marked ``source: "snapshot"`` with a
   reason. The overall ``source`` is ``live``, ``snapshot`` or ``mixed``.
-- After a timeout or an exception, live fetching is skipped for
+- After a timeout, an exception or an empty answer, live fetching is skipped for
   ``MARKET_DATA_COOLDOWN`` (60 s): result views go straight to the snapshot instead
   of each waiting 4 s for a provider that's down.
 - Only live results are cached; snapshot fallbacks are not, so recovery is picked
@@ -235,17 +235,20 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="yfinance")
 _cache: dict[str, tuple[float, TickerMetrics]] = {}
 _cache_lock = threading.Lock()
 _cooldown_until = 0.0
-# Outcome of the last attempt to reach Yahoo, for /health: "live" if it answered,
-# "snapshot" if it failed or was skipped (cooldown), "unknown" before any attempt.
-# Cache hits don't change it.
-_last_source: Literal["live", "snapshot", "unknown"] = "unknown"
-# When Yahoo last answered, and when we last fell back to the snapshot instead
-# (ISO times, for the admin page; None since the API started).
+LastSource = Literal["live", "mixed", "snapshot", "unknown"]
+# What customers got on the last attempt to reach Yahoo, for /health: "live" if every
+# ticker asked for got live figures, "mixed" if only some did, "snapshot" if none did
+# (failure, empty answer or cooldown), "unknown" before any attempt. Cache hits don't
+# change it.
+_last_source: LastSource = "unknown"
+# When Yahoo last gave live figures for at least one ticker, and when at least one
+# ticker last fell back to the snapshot (ISO times, for the admin page; None since
+# the API started).
 _last_live_at: str | None = None
 _last_fallback_at: str | None = None
 
 
-def last_source() -> Literal["live", "snapshot", "unknown"]:
+def last_source() -> LastSource:
     """Where figures came from on the last attempt to reach Yahoo. Never calls it."""
     return _last_source
 
@@ -289,29 +292,39 @@ def _live(ticker: str, closes: pd.DataFrame, fetched_at: str) -> TickerMetrics |
 
 
 async def _fetch(tickers: list[str]) -> tuple[pd.DataFrame | None, str | None]:
-    """(closes, None) on success, (None, reason) on timeout/exception/cooldown."""
-    global _cooldown_until, _last_source, _last_live_at, _last_fallback_at
+    """(closes, None) if Yahoo answered with data; (None, reason) on timeout,
+    exception, empty answer or cooldown. A failure starts the cooldown."""
+    global _cooldown_until
     if time.monotonic() < _cooldown_until:
-        _last_source = "snapshot"
-        _last_fallback_at = _now()
         return None, "provider_cooldown"
     loop = asyncio.get_running_loop()
     try:
         closes = await asyncio.wait_for(
             loop.run_in_executor(_EXECUTOR, _download, tickers), MARKET_DATA_TIMEOUT
         )
-        _last_source = "live"
-        _last_live_at = _now()
-        return closes, None
+        if not closes.empty:
+            return closes, None
+        log.warning("yfinance returned no data for %s", tickers)
+        reason = "no_data"
     except TimeoutError:
         reason = "timeout"
     except Exception:
         log.exception("yfinance download failed for %s", tickers)
         reason = "error"
     _cooldown_until = time.monotonic() + MARKET_DATA_COOLDOWN
-    _last_source = "snapshot"
-    _last_fallback_at = _now()
     return None, reason
+
+
+def _record_attempt(live: int, asked: int) -> None:
+    """Remember, for /health and the admin page, how many of the tickers asked for
+    on this attempt got live figures."""
+    global _last_source, _last_live_at, _last_fallback_at
+    now = _now()
+    if live:
+        _last_live_at = now
+    if live < asked:
+        _last_fallback_at = now
+    _last_source = "live" if live == asked else "mixed" if live else "snapshot"
 
 
 def _overall(by_ticker: dict[str, TickerMetrics]) -> Overall:
@@ -357,6 +370,7 @@ async def get_metrics(tickers: list[str]) -> MarketData:
                     _cache[t] = (time.monotonic() + MARKET_DATA_TTL, result)
             else:
                 by_ticker[t] = from_snapshot(t, result)
+        _record_attempt(sum(by_ticker[t].source == "live" for t in missing), len(missing))
 
     snapshot_as_of, _ = _snapshot()
     ordered = {t: by_ticker[t] for t in wanted}

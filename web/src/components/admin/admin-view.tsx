@@ -54,9 +54,11 @@ export function healthRows(api: ApiStatusLookup): Row[] {
     part: "Fund prices",
     ...(checks.market_data === "live"
       ? { state: "ok" as const, detail: `Live from Yahoo. ${prices}` }
-      : checks.market_data === "snapshot"
-        ? { state: "warning" as const, detail: `Using saved prices: Yahoo didn't answer last time. ${prices}` }
-        : { state: "unknown" as const, detail: "No one has opened a result since the API started." }),
+      : checks.market_data === "mixed"
+        ? { state: "warning" as const, detail: `Partly saved prices: Yahoo had no figures for some funds last time. ${prices}` }
+        : checks.market_data === "snapshot"
+          ? { state: "warning" as const, detail: `Using saved prices: Yahoo gave no figures last time. ${prices}` }
+          : { state: "unknown" as const, detail: "No one has opened a result since the API started." }),
   });
   const ai =
     `Last answer: ${when(aiSummary.lastSuccessAt)}. Last failure: ${when(aiSummary.lastFailureAt)}` +
