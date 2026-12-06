@@ -36,9 +36,9 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Asset Management API", lifespan=lifespan)
+app.include_router(health.router)
 app.include_router(assessments.router)
 app.include_router(stats.router)
-app.include_router(health.router)
 
 
 # Field names (camelCase aliases) the API knows. Anything else in an error location
