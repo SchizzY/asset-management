@@ -34,6 +34,9 @@ this machine's address, e.g. `PUBLIC_URL=http://192.168.1.20:3000`, then stop th
 running stack (Ctrl+C) and start it again with `docker compose up -d`. Sign-in
 only works from that exact address.
 
+With `make` installed, `make up`, `make test` and `make help` are shortcuts for
+these commands.
+
 **Without Docker** (Python 3.12+, Poetry, Node 22.18+, pnpm, Postgres 14+), and
 for admin access, `/stats`, settings, health checks, tests and CI, see
 [docs/operations.md](docs/operations.md).

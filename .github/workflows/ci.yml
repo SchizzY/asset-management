@@ -38,9 +38,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
+      # The Makefile's targets, so local runs and CI stay the same.
+      - run: make check test-web
+        working-directory: .
 
   api:
     name: API (pytest, with Postgres)
@@ -94,7 +94,7 @@ jobs:
       # shell: bash adds pipefail, so a failing pytest fails the step despite the tee.
       - shell: bash
         run: |
-          poetry run pytest -rs | tee pytest.log
+          make -s --no-print-directory -C .. test-api PYTEST_ARGS=-rs | tee pytest.log
           if grep -E "SKIPPED .*(database unreachable|DATABASE_URL not set|dev database not reachable)" pytest.log; then
             echo "::error::The database tests were skipped"; exit 1
           fi
@@ -143,14 +143,10 @@ jobs:
       # stuck 7.5 s in WALSync), and the first sign-up times out.
       - name: Flush the disk
         run: sync
+      # make e2e sets E2E_FULL_STACK, the base URL and the Docker admin command
+      # (admin.spec.ts grants the role as an operator would in Docker).
       - name: Playwright, against the real stack
-        run: pnpm test:e2e
-        working-directory: web
-        env:
-          E2E_FULL_STACK: "1"
-          E2E_BASE_URL: http://localhost:3000
-          # admin.spec.ts grants the role as an operator would in Docker.
-          E2E_ADMIN_COMMAND: docker compose exec -T web node scripts/admin.mts
+        run: make e2e
       - name: Collect the app's logs
         if: failure() || cancelled() # cancelled: the job hit its timeout
         run: docker compose logs --no-color --timestamps > compose-logs.txt

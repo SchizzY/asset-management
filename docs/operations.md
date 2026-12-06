@@ -142,6 +142,12 @@ prints when the account was created. If that isn't when you signed up, revoke it
 
 ## Tests
 
+The [Makefile](../Makefile) wraps the common commands; CI runs the same targets.
+`make help` lists them: `up`, `down`, `test` (`test-api` + `test-web`), `check`
+(lint and types), `e2e` (browser tests against the running Docker app, as CI)
+and `admin EMAIL=...`. Without a global pnpm, pass `PNPM="npx -y pnpm@12.25.1"`.
+The plain commands:
+
 ```sh
 cd api && poetry run pytest            # ~900 tests; database tests skip if Postgres is unreachable
 cd web && pnpm test                    # form validation against the shared cases
