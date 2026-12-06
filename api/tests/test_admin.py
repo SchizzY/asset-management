@@ -37,9 +37,7 @@ def bearer(t: str) -> dict:
 def fresh_state(monkeypatch):
     health.reset()
     market_data.reset()
-    monkeypatch.setattr(summary, "_failed_at", None)
-    monkeypatch.setattr(summary, "_last_success_at", None)
-    monkeypatch.setattr(summary, "_last_failure", None)
+    monkeypatch.setattr(summary, "model_health", summary.ModelHealth())
 
     async def db_ok():
         return "ok"
@@ -149,7 +147,7 @@ def test_ai_outcomes_are_recorded(monkeypatch) -> None:
     assert out["last_failure_kind"] == "ConnectTimeout"
     assert out["last_failure_at"] and out["last_success_at"] is None
 
-    monkeypatch.setattr(summary, "_failed_at", None)
+    monkeypatch.setattr(summary.model_health, "failed_at", None)
 
     async def answers(*_a, **_k):
         return httpx.Response(

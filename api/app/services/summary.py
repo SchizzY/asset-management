@@ -192,45 +192,69 @@ def reject_category(problem: str) -> str:
 
 # ---------- the model ----------
 
-_failed_at: float | None = None
-# For the admin page: when the model last answered or failed (ISO times), and the
-# failure's kind (an exception class name, never its text). None since the API started.
-_last_success_at: str | None = None
-_last_failure: tuple[str, str] | None = None
-
-
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+class ModelHealth:
+    """Whether to call the model: a small circuit breaker that rests after a failure.
+
+    not_configured (no key) | cooling_down (failed under COOLDOWN_S ago) | ready.
+    Also keeps, for the admin page, when the model last answered or failed (ISO times)
+    and the failure's kind (an exception class name, never its text). All None since
+    the API started.
+    """
+
+    def __init__(self) -> None:
+        self.failed_at: float | None = None  # time.monotonic() of the last failure
+        self.last_success_at: str | None = None
+        self.last_failure: tuple[str, str] | None = None  # (when, kind)
+
+    def record_success(self) -> None:
+        self.last_success_at = _now()
+
+    def record_failure(self, kind: str) -> None:
+        self.failed_at = time.monotonic()
+        self.last_failure = (_now(), kind)
+
+    @property
+    def cooling_down(self) -> bool:
+        return self.failed_at is not None and time.monotonic() - self.failed_at < COOLDOWN_S
+
+    @property
+    def state(self) -> str:
+        if not os.environ.get("OPENROUTER_API_KEY"):
+            return "not_configured"
+        if self.cooling_down:
+            return "cooling_down"
+        return "ready"
+
+    def info(self) -> dict[str, str | None]:
+        return {
+            "last_success_at": self.last_success_at,
+            "last_failure_at": self.last_failure[0] if self.last_failure else None,
+            "last_failure_kind": self.last_failure[1] if self.last_failure else None,
+        }
+
+
+model_health = ModelHealth()
+
+
 def last_outcomes() -> dict[str, str | None]:
-    return {
-        "last_success_at": _last_success_at,
-        "last_failure_at": _last_failure[0] if _last_failure else None,
-        "last_failure_kind": _last_failure[1] if _last_failure else None,
-    }
+    return model_health.info()
 
 
 def status() -> str:
     """For /health: not_configured | cooling_down | ready. Never calls the model."""
-    if not os.environ.get("OPENROUTER_API_KEY"):
-        return "not_configured"
-    if _cooling_down():
-        return "cooling_down"
-    return "ready"
-
-
-def _cooling_down() -> bool:
-    return _failed_at is not None and time.monotonic() - _failed_at < COOLDOWN_S
+    return model_health.state
 
 
 async def generate(given: dict[str, Any]) -> str | None:
     """The model's summary, or None if it's unavailable (never raises)."""
-    global _failed_at, _last_success_at, _last_failure
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return None
-    if _cooling_down():
+    if model_health.cooling_down:
         return None
     body = {
         "model": MODEL,
@@ -247,9 +271,8 @@ async def generate(given: dict[str, Any]) -> str | None:
         res.raise_for_status()
         text = res.json()["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as e:
-        _failed_at = time.monotonic()
-        _last_failure = (_now(), type(e).__name__)
+        model_health.record_failure(type(e).__name__)
         log.warning("summary model unavailable (%s)", type(e).__name__)
         return None
-    _last_success_at = _now()
+    model_health.record_success()
     return " ".join(str(text or "").split())  # one paragraph, no stray whitespace

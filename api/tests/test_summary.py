@@ -189,3 +189,64 @@ def test_released_prompts_are_never_edited():
     for version, sha in RELEASED_PROMPTS.items():
         data = (summary.PROMPTS_DIR / f"{version}.md").read_bytes()
         assert hashlib.sha256(data).hexdigest() == sha, f"{version}.md was edited"
+
+
+# ---------- model health: not_configured | ready | cooling_down ----------
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fake time.monotonic() the test moves by hand."""
+    now = [1000.0]
+    monkeypatch.setattr(summary.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_fresh_health_with_a_key_is_ready(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert summary.ModelHealth().state == "ready"
+
+
+def test_fresh_health_without_a_key_is_not_configured(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    health = summary.ModelHealth()
+    assert health.state == "not_configured"
+    assert health.info() == {"last_success_at": None, "last_failure_at": None, "last_failure_kind": None}
+
+
+def test_a_failure_starts_the_cooldown_and_records_its_kind(monkeypatch, clock):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    health = summary.ModelHealth()
+    health.record_failure("ConnectTimeout")
+    assert health.state == "cooling_down"
+    assert health.cooling_down
+    info = health.info()
+    assert info["last_failure_kind"] == "ConnectTimeout"
+    assert info["last_failure_at"] and info["last_success_at"] is None
+
+
+def test_ready_again_once_the_cooldown_has_passed(monkeypatch, clock):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    health = summary.ModelHealth()
+    health.record_failure("ConnectError")
+    clock[0] += summary.COOLDOWN_S - 0.001
+    assert health.state == "cooling_down"
+    clock[0] += 0.001
+    assert health.state == "ready"
+    assert health.info()["last_failure_kind"] == "ConnectError"  # still shown to admins
+
+
+def test_a_success_records_when():
+    health = summary.ModelHealth()
+    health.record_success()
+    info = health.info()
+    assert info["last_success_at"] and info["last_failure_at"] is None
+
+
+def test_status_and_last_outcomes_read_the_module_instance(monkeypatch, clock):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setattr(summary, "model_health", summary.ModelHealth())
+    assert summary.status() == "ready"
+    summary.model_health.record_failure("HTTPStatusError")
+    assert summary.status() == "cooling_down"
+    assert summary.last_outcomes()["last_failure_kind"] == "HTTPStatusError"

@@ -52,7 +52,7 @@ class FakeEngine:
 def fresh_state(monkeypatch):
     health.reset()
     market_data.reset()
-    monkeypatch.setattr(summary, "_failed_at", None)
+    monkeypatch.setattr(summary, "model_health", summary.ModelHealth())
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
 
     # /health must never reach out to either provider.
@@ -212,7 +212,7 @@ def test_ai_cooling_down_after_a_failure_is_degraded(anon, database, monkeypatch
 
 def test_ai_ready_again_after_cooldown(anon, database, monkeypatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
-    monkeypatch.setattr(summary, "_failed_at", time.monotonic() - summary.COOLDOWN_S - 1)
+    monkeypatch.setattr(summary.model_health, "failed_at", time.monotonic() - summary.COOLDOWN_S - 1)
     assert anon.get("/health").json()["checks"]["ai_summary"] == "ready"
 
 
