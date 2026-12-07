@@ -339,7 +339,7 @@ How each finding is handled in v1 is in brackets.
 8. **Distribution yield isn't comparable.** BITO 38.16% (futures roll distributions), KWEB 8.01%, TIPS
    5–7% (inflation accrual). *[Yield isn't used for selection. Don't show it as "income" without a caveat.]*
 9. **Suspicious near-duplicate fund sizes:** GOVT $41.822bn vs IEF $41.824bn; SCHP $16.081bn vs STIP
-   $16.079bn. *[Not used for ranking, and above the floor either way. Worth asking Asset Management.]*
+   $16.079bn. *[Not used for ranking, and above the floor either way. Worth asking the client.]*
 10. **Odd names:** several Vanguard funds are named "Vanguard Morningstar …" (VTI, VB, VO, VTV, VUG,
     VV…). These may be index renames; we display the name as given.
 11. **Everything is US-domiciled.** In practice, EU and UK retail investors generally can't buy US ETFs

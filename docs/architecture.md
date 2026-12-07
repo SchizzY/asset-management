@@ -196,7 +196,7 @@ both scoring and recommendation.
 
 | Login | Used by | Can |
 |---|---|---|
-| `asset-management` (owner) | migrations (`MIGRATIONS_DATABASE_URL`), `scripts/rotate_master_key.py` | everything except what the triggers refuse; bypasses row-level security, so the API refuses to run as it |
+| `asset_management` (owner) | migrations (`MIGRATIONS_DATABASE_URL`), `scripts/rotate_master_key.py` | everything except what the triggers refuse; bypasses row-level security, so the API refuses to run as it |
 | `asset_management_app` | the API (`DATABASE_URL`) | `SELECT` and `INSERT` on its tables, `DELETE` on `user_keys` only, all limited by row-level security to the signed-in user's rows; no rights on `auth` |
 | `asset_management_auth` | Better Auth in the Next server (`AUTH_DATABASE_URL`) | owns the `auth` schema (users, sessions, credentials, signing keys); no rights on `public` |
 

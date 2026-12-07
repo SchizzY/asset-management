@@ -4,11 +4,11 @@
 set -eu
 
 # As the postgres superuser: the owner role, and the database handed to it.
-export PGHOST="${PGHOST:-db}" PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD" PGDATABASE=asset-management
+export PGHOST="${PGHOST:-db}" PGUSER=postgres PGPASSWORD="$POSTGRES_PASSWORD" PGDATABASE=asset_management
 psql -q -v ON_ERROR_STOP=1 -v owner_password="$DB_OWNER_PASSWORD" <<'SQL'
-SELECT format('CREATE ROLE asset-management LOGIN PASSWORD %L', :'owner_password')
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'asset-management') \gexec
-ALTER DATABASE asset-management OWNER TO asset-management;
+SELECT format('CREATE ROLE asset_management LOGIN PASSWORD %L', :'owner_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'asset_management') \gexec
+ALTER DATABASE asset_management OWNER TO asset_management;
 SQL
 
 # As the owner (MIGRATIONS_DATABASE_URL).

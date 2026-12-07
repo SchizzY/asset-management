@@ -15,13 +15,13 @@ services:
     image: postgres:16
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: asset-management
+      POSTGRES_DB: asset_management
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       # Over TCP: during first-time setup a temporary server answers on the Unix
       # socket only, and it would pass too early.
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d asset-management"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d asset_management"]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -41,7 +41,7 @@ services:
       DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD in .env}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:?set DB_APP_PASSWORD in .env}
       DB_AUTH_PASSWORD: ${DB_AUTH_PASSWORD:?set DB_AUTH_PASSWORD in .env}
-      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset-management:${DB_OWNER_PASSWORD}@db:5432/asset-management
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset_management:${DB_OWNER_PASSWORD}@db:5432/asset_management
     depends_on:
       db:
         condition: service_healthy
@@ -56,7 +56,7 @@ services:
       API_KEY: ${API_KEY:?set API_KEY in .env}
       # asset_management_app, never the owner: the API refuses to start as a login that
       # bypasses row-level security.
-      DATABASE_URL: postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@db:5432/asset-management
+      DATABASE_URL: postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@db:5432/asset_management
       # The web container calls http://api:8001, so "api" must be an allowed host.
       ALLOWED_HOSTS: api,localhost,127.0.0.1
       # Fetched container to container, so the internal address, whatever PUBLIC_URL is.
@@ -84,7 +84,7 @@ services:
     pull_policy: never
     command: ["node", "scripts/auth-migrate.mts"]
     environment: &auth-env
-      AUTH_DATABASE_URL: postgres://asset_management_auth:${DB_AUTH_PASSWORD}@db:5432/asset-management
+      AUTH_DATABASE_URL: postgres://asset_management_auth:${DB_AUTH_PASSWORD}@db:5432/asset_management
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: *public-url
     depends_on:

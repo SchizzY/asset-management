@@ -7,7 +7,7 @@ const SECRETS = {
   API_KEY: "api-key-" + "k".repeat(40),
   STATS_TOKEN: "stats-" + "s".repeat(40),
   BETTER_AUTH_SECRET: "auth-secret-" + "a".repeat(40),
-  AUTH_DATABASE_URL: "postgres://asset_management_auth:db-password-xyz@db:5432/asset-management",
+  AUTH_DATABASE_URL: "postgres://asset_management_auth:db-password-xyz@db:5432/asset_management",
 };
 const ENV = { ...SECRETS, API_URL: "http://api:8001", BETTER_AUTH_URL: "http://localhost:3000", TRUST_PROXY: "1" };
 

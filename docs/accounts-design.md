@@ -195,7 +195,7 @@ login into the `auth` schema.
 
 ## 4. Row-level security
 
-### Migration `0006_assessment_owner` (run as the owner `asset-management`)
+### Migration `0006_assessment_owner` (run as the owner `asset_management`)
 
 The events crew (CAP-23) owns `0005_events`, which adds an insert-only `events`
 table. This migration comes after it (`down_revision = "0005"`).
@@ -335,7 +335,7 @@ Postgres applies RLS to everyone except:
 - superusers;
 - roles with `BYPASSRLS`.
 
-Our owner `asset-management` saw all rows in the prototype *(verified)*. That's what we
+Our owner `asset_management` saw all rows in the prototype *(verified)*. That's what we
 want:
 
 - Migrations run as the owner. They must see every row, for example to add or
@@ -518,7 +518,7 @@ New environment variables (never commit real values):
 |---|---|---|
 | web | `BETTER_AUTH_SECRET` | Random, at least 32 characters (`openssl rand -base64 32`). Signs cookies and encrypts the JWT private keys in `auth.jwks`, so changing it later needs Better Auth's versioned `BETTER_AUTH_SECRETS` rotation. Otherwise existing keys and sessions stop working *(read)*. |
 | web | `BETTER_AUTH_URL` | The public address of the web app, e.g. `http://localhost:3000`. Used for redirects and as the token issuer. |
-| web | `AUTH_DATABASE_URL` | `postgres://asset_management_auth:…@db:5432/asset-management`. The `auth` login, not the API's. |
+| web | `AUTH_DATABASE_URL` | `postgres://asset_management_auth:…@db:5432/asset_management`. The `auth` login, not the API's. |
 | api | `AUTH_JWKS_URL` | Where the API fetches public keys, via the internal hostname: `http://web:3000/api/auth/jwks`. |
 | api | `AUTH_ISSUER` | Must equal `BETTER_AUTH_URL`. It's the public address, so it differs from the internal JWKS host, and that's fine. |
 | api | `AUTH_AUDIENCE` | `asset-management-api`. |

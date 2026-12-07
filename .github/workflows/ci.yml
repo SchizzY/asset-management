@@ -51,10 +51,10 @@ jobs:
         image: postgres:16 # as in docker-compose.yml
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: asset-management
+          POSTGRES_DB: asset_management
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d asset-management"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d asset_management"
           --health-interval 2s --health-timeout 5s --health-retries 30
     defaults:
       run:
@@ -66,7 +66,7 @@ jobs:
       DB_OWNER_PASSWORD: ci0owner
       DB_APP_PASSWORD: ci0app
       DB_AUTH_PASSWORD: ci0auth
-      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset-management:ci0owner@localhost:5432/asset-management
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://asset_management:ci0owner@localhost:5432/asset_management
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -86,7 +86,7 @@ jobs:
       # The database tests read api/.env; they log in as the API does (asset_management_app).
       - run: |
           {
-            echo "DATABASE_URL=postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@localhost:5432/asset-management"
+            echo "DATABASE_URL=postgresql+asyncpg://asset_management_app:${DB_APP_PASSWORD}@localhost:5432/asset_management"
             echo "MIGRATIONS_DATABASE_URL=${MIGRATIONS_DATABASE_URL}"
           } > .env
       # -rs lists skips; the database tests skip quietly when Postgres is unreachable,

@@ -22,7 +22,7 @@ if len(API_KEY) < 32:
     )
 
 # Postgres via SQLAlchemy's async engine, e.g.
-# postgresql+asyncpg://asset-management:<password>@<host>:5432/asset-management
+# postgresql+asyncpg://asset_management:<password>@<host>:5432/asset_management
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 if not DATABASE_URL.startswith("postgresql+asyncpg://"):
     raise RuntimeError("DATABASE_URL must be set to a postgresql+asyncpg:// URL.")

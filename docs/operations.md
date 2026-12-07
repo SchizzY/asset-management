@@ -14,13 +14,13 @@ version), and Postgres 14+. Each step starts from the repo root.
 superuser, e.g. prefixed with `sudo -u postgres` on Linux):
 
 ```sh
-createuser --pwprompt asset-management          # the table owner; its password goes in MIGRATIONS_DATABASE_URL
-createdb -O asset-management asset-management
+createuser --pwprompt asset_management          # the table owner; its password goes in MIGRATIONS_DATABASE_URL
+createdb -O asset_management asset_management
 cd api && cp .env.example .env         # fill in the values it lists (see the table below)
 poetry install
 poetry run alembic upgrade head        # runs as MIGRATIONS_DATABASE_URL (the owner)
-psql -d asset-management -v app_password='…' -f scripts/create_app_role.sql    # the password in DATABASE_URL
-psql -d asset-management -v auth_password='…' -f scripts/create_auth_role.sql  # the password in web's AUTH_DATABASE_URL
+psql -d asset_management -v app_password='…' -f scripts/create_app_role.sql    # the password in DATABASE_URL
+psql -d asset_management -v auth_password='…' -f scripts/create_auth_role.sql  # the password in web's AUTH_DATABASE_URL
 ```
 
 - `create_app_role.sql` creates `asset_management_app`, the login the API uses: it can read
@@ -63,7 +63,7 @@ Required; never commit real values.
 |---|---|---|
 | web | `BETTER_AUTH_SECRET` | Random, 32+ characters (`openssl rand -base64 32`). Signs session cookies and encrypts the token-signing keys in `auth.jwks`. Changing it signs everyone out and needs Better Auth's `BETTER_AUTH_SECRETS` rotation. |
 | web | `BETTER_AUTH_URL` | The web app's public address, e.g. `http://localhost:3000`. Used for redirects and as the token issuer. |
-| web | `AUTH_DATABASE_URL` | `postgres://asset_management_auth:…@localhost:5432/asset-management`: the auth login, not the API's. |
+| web | `AUTH_DATABASE_URL` | `postgres://asset_management_auth:…@localhost:5432/asset_management`: the auth login, not the API's. |
 | api | `AUTH_JWKS_URL` | Where the API fetches the public keys, e.g. `http://localhost:3000/api/auth/jwks` (an internal address is fine). |
 | api | `AUTH_ISSUER` | Must equal `BETTER_AUTH_URL`. |
 | api | `AUTH_AUDIENCE` | Optional; `asset-management-api` (fixed by the web app). |

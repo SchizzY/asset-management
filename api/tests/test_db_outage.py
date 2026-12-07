@@ -62,7 +62,7 @@ def closed_port() -> int:
 def use_database(port: int) -> None:
     """Point the real session dependency at a database on this port, with short timeouts."""
     engine = make_engine(
-        f"postgresql+asyncpg://asset-management:{PASSWORD}@127.0.0.1:{port}/asset-management",
+        f"postgresql+asyncpg://asset_management:{PASSWORD}@127.0.0.1:{port}/asset_management",
         connect_timeout=0.5,
         command_timeout=0.5,
         pool_timeout=0.5,
@@ -91,7 +91,7 @@ def test_unavailable_database_gives_quick_503(server, request, client, payload, 
     assert elapsed < 3, f"took {elapsed:.1f}s; the timeouts aren't being applied"
     assert "database unavailable on POST /assessments -> 503" in caplog.text
     # Connection details stay out of the response and the log.
-    for leak in (PASSWORD, "postgresql", "asset-management:"):
+    for leak in (PASSWORD, "postgresql", "asset_management:"):
         assert leak not in res.text
         assert leak not in caplog.text
 

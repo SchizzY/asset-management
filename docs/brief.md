@@ -1,7 +1,5 @@
 # Technical Assignment — Full-Stack Engineer
 
-**the client**
-
 ---
 
 Thanks for making time for this.

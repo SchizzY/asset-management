@@ -30,7 +30,7 @@ class FakeConnection:
 
     async def __aenter__(self):
         if self.engine.fail:
-            raise OSError("could not connect to db.internal:5432 as asset-management")
+            raise OSError("could not connect to db.internal:5432 as asset_management")
         return self
 
     async def __aexit__(self, *exc) -> None:
@@ -112,7 +112,7 @@ def test_real_engine_against_dead_database(server, request, anon, monkeypatch, c
     port = request.getfixturevalue(server)
     monkeypatch.setattr(
         db, "engine",
-        make_engine(f"postgresql+asyncpg://asset-management:{PASSWORD}@127.0.0.1:{port}/asset-management",
+        make_engine(f"postgresql+asyncpg://asset_management:{PASSWORD}@127.0.0.1:{port}/asset_management",
                     connect_timeout=0.5, command_timeout=0.5, pool_timeout=0.5),
     )
     from app.core import config
@@ -123,9 +123,9 @@ def test_real_engine_against_dead_database(server, request, anon, monkeypatch, c
     assert time.monotonic() - started < 2.5
     assert res.status_code == 503
     assert_only_codes(res.json())
-    for leak in (PASSWORD, "postgresql", "127.0.0.1", f":{port}", "asset-management:", "Error", "refused"):
+    for leak in (PASSWORD, "postgresql", "127.0.0.1", f":{port}", "asset_management:", "Error", "refused"):
         assert leak not in res.text
-    for leak in (PASSWORD, "postgresql", "127.0.0.1", f":{port}", "asset-management:"):
+    for leak in (PASSWORD, "postgresql", "127.0.0.1", f":{port}", "asset_management:"):
         assert leak not in caplog.text  # the log names the exception type only
 
 
@@ -134,7 +134,7 @@ def test_no_leaks_in_response(anon, monkeypatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-secret-value")
     res = anon.get("/health")
     assert_only_codes(res.json())
-    for leak in ("db.internal", "5432", "asset-management", "could not connect", "OSError",
+    for leak in ("db.internal", "5432", "asset_management", "could not connect", "OSError",
                  "sk-or-secret-value", "http", "openrouter", "yahoo", "version"):
         assert leak not in res.text.lower()
 
