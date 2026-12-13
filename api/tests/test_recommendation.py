@@ -7,11 +7,13 @@ from dataclasses import replace
 import pytest
 
 from app.services import recommendation as rec
+from app.services.market_data import snapshot_metrics
 from app.services.recommendation import Universe, recommend
-from app.services.scoring import PROFILES
+from app.services.scoring import PROFILES, band_midpoint
 
 U = rec.default_universe()
 BY_TICKER = {i["ticker"]: i for i in U.instruments}
+SNAPSHOT = snapshot_metrics()
 CURRENCIES = ("USD", "AED", "EUR", "GBP")
 
 COMBOS = [
@@ -21,27 +23,27 @@ COMBOS = [
 ]  # fmt: skip
 ALL = list(itertools.product(PROFILES, COMBOS))
 
-# Golden portfolios signed off on 2026-12-04 (docs/recommendation.md). None = held as cash.
-# "No crypto", Sharia and ESG all move the bitcoin slice back into US equity, and no fund is both
-# Sharia and ESG, so 4 tables cover all 8 combos.
+# Golden portfolios for recommendation_v2 (UCITS <= 20% per ETF, 4-metric risk_score ranking).
+# None = held as cash. "No crypto", Sharia and ESG all move the bitcoin slice back into us_equity,
+# and no fund is both Sharia and ESG, so 4 tables cover all 8 combos.
 NO_CRYPTO = {
-    "conservative": {"AGG": 50, "SCHP": 15, "SGOV": 15, "IVV": 12, "SPDW": 6, "VWO": 2},
-    "moderately_conservative": {"AGG": 35, "IVV": 24, "SPDW": 12, "SCHP": 10, "SGOV": 10, "GLDM": 5, "VWO": 4},
-    "balanced": {"IVV": 36, "AGG": 23, "SPDW": 18, "SCHP": 7, "VWO": 6, "GLDM": 5, "SGOV": 5},
-    "growth": {"IVV": 45, "SPDW": 22.5, "AGG": 13, "VWO": 7.5, "GLDM": 5, "SCHP": 4, "SGOV": 3},
-    "aggressive": {"IVV": 54, "SPDW": 27, "VWO": 9, "AGG": 5, "GLDM": 5},
+    "conservative": {"BND": 20, "VGSH": 20, "SGOV": 15, "STIP": 15, "SPSB": 10, "USMV": 6, "SPLV": 6, "EFAV": 6, "EEMV": 2},
+    "moderately_conservative": {"BND": 15, "SPTS": 12, "USMV": 12, "SGOV": 10, "STIP": 10, "EFAV": 8, "HDV": 8, "SPSB": 8, "GLDM": 5, "EEMV": 4, "IDV": 4, "VO": 4},
+    "balanced": {"USMV": 16, "EFAV": 12, "HDV": 12, "BND": 10, "SPTS": 8, "VO": 8, "STIP": 7, "EEMV": 6, "IDV": 6, "GLDM": 5, "SGOV": 5, "SPSB": 5},
+    "growth": {"SPMO": 19, "SCHF": 15, "VLUE": 14, "IWM": 12, "EMXC": 7.5, "IDV": 7.5, "BND": 6, "GLDM": 5, "SPTS": 4, "STIP": 4, "SGOV": 3, "SPSB": 3},
+    "aggressive": {"SPMO": 20, "SCHF": 18, "IWM": 17, "VLUE": 17, "EMXC": 9, "IDV": 9, "BND": 5, "GLDM": 5},
 }
 NONE = {
     **NO_CRYPTO,
-    "growth": {"IVV": 43, "SPDW": 22.5, "AGG": 13, "VWO": 7.5, "GLDM": 5, "SCHP": 4, "SGOV": 3, "BITB": 2},
-    "aggressive": {"IVV": 51, "SPDW": 27, "VWO": 9, "AGG": 5, "GLDM": 5, "BITB": 3},
+    "growth": {"SPMO": 17, "SCHF": 15, "VLUE": 14, "IWM": 12, "EMXC": 7.5, "IDV": 7.5, "BND": 6, "GLDM": 5, "SPTS": 4, "STIP": 4, "SGOV": 3, "SPSB": 3, "BITB": 2},
+    "aggressive": {"SCHF": 18, "IWM": 17, "SPMO": 17, "VLUE": 17, "EMXC": 9, "IDV": 9, "BND": 5, "GLDM": 5, "BITB": 3},
 }
 ESG = {
-    "conservative": {"EAGG": 50, "SCHP": 15, "SGOV": 15, "ESGV": 12, "ESGD": 6, "ESGE": 2},
-    "moderately_conservative": {"EAGG": 35, "ESGV": 24, "ESGD": 12, "SCHP": 10, "SGOV": 10, "GLDM": 5, "ESGE": 4},
-    "balanced": {"ESGV": 36, "EAGG": 23, "ESGD": 18, "SCHP": 7, "ESGE": 6, "GLDM": 5, "SGOV": 5},
-    "growth": {"ESGV": 45, "ESGD": 22.5, "EAGG": 13, "ESGE": 7.5, "GLDM": 5, "SCHP": 4, "SGOV": 3},
-    "aggressive": {"ESGV": 54, "ESGD": 27, "ESGE": 9, "EAGG": 5, "GLDM": 5},
+    "conservative": {"EAGG": 20, "VGSH": 20, "SGOV": 15, "STIP": 15, "SUSB": 10, "EFIV": 6, "ESGD": 6, "SPLV": 6, "ESGE": 2},
+    "moderately_conservative": {"EAGG": 15, "EFIV": 12, "SPTS": 12, "SGOV": 10, "STIP": 10, "ESGD": 8, "HDV": 8, "SUSB": 8, "GLDM": 5, "ESGE": 4, "IDV": 4, "VO": 4},
+    "balanced": {"EFIV": 16, "ESGD": 12, "HDV": 12, "EAGG": 10, "SPTS": 8, "VO": 8, "STIP": 7, "ESGE": 6, "IDV": 6, "GLDM": 5, "SGOV": 5, "SUSB": 5},
+    "growth": {"EFIV": 19, "ESGD": 15, "VLUE": 14, "IWM": 12, "ESGE": 7.5, "IDV": 7.5, "EAGG": 6, "GLDM": 5, "SPTS": 4, "STIP": 4, "SGOV": 3, "SUSB": 3},
+    "aggressive": {"EFIV": 20, "ESGD": 18, "IWM": 17, "VLUE": 17, "ESGE": 9, "IDV": 9, "EAGG": 5, "GLDM": 5},
 }
 SHARIA = {
     "conservative": {"SPSK": 65, None: 15, "HLAL": 12, "UMMA": 8},
@@ -176,7 +178,7 @@ def test_deterministic_and_record_round_trips(profile, combo):
 
 def test_record_shape():
     r = run("balanced", ["esg_preference", "none"], "GBP", initial=50_000, monthly=500).to_record()
-    assert r["version"] == "recommendation_v1"
+    assert r["version"] == "recommendation_v2"
     assert r["scoring_version"] == "scoring_v2"
     assert r["profile"] == "balanced"
     assert r["inputs"] == {
@@ -184,26 +186,29 @@ def test_record_shape():
         "base_currency": "GBP",
         "initial_amount": 50_000,
         "monthly_contribution": 500,
+        "risk_score": band_midpoint("balanced"),
         "limits": [],
     }
     assert r["universe"] == {"as_of": "2026-09-16", "sha256": U.sha256}
     assert list(r["targets"]) == list(rec.SLEEVES)
-    assert r["targets"]["us_equity"] == 36
+    assert r["targets"]["us_equity"] == 16
     assert r["fx_note"] == "fx_unhedged"
     assert r["targets_variant"] == "standard"
     assert r["crypto_moved_by"] == []
     assert r["market_data"] is None
     us = r["lines"][0]
-    assert us["sleeve"] == "us_equity" and us["ticker"] == "ESGV"
-    assert us["instrument"] == BY_TICKER["ESGV"]  # attributes copied, not referenced
+    assert us["sleeve"] == "us_equity" and us["ticker"] == "EFIV"
+    assert us["instrument"] == BY_TICKER["EFIV"]  # attributes copied, not referenced
     assert us["eligible_count"] == 22
-    assert us["initial_amount"] == 18_000.0 and us["monthly_amount"] == 180.0
+    assert us["initial_amount"] == 8_000.0 and us["monthly_amount"] == 80.0
 
 
 def test_copied_instrument_is_independent_of_universe():
     r = run("balanced")
+    ticker = r.lines[0].ticker
+    original_er = BY_TICKER[ticker]["expense_ratio_pct"]
     r.lines[0].instrument["expense_ratio_pct"] = 99
-    assert BY_TICKER["IVV"]["expense_ratio_pct"] == 0.03
+    assert BY_TICKER[ticker]["expense_ratio_pct"] == original_er
 
 
 @pytest.mark.parametrize("currency,note", [("USD", "fx_none"), ("AED", "fx_pegged"), ("EUR", "fx_unhedged"), ("GBP", "fx_unhedged")])
@@ -257,7 +262,15 @@ def test_sharia_notes():
 
 def test_esg_marks_sleeves_with_no_esg_option():
     lines = {ln.sleeve: ln for ln in run("moderately_conservative", ["esg_preference"]).lines}
-    assert {s for s, ln in lines.items() if "no_esg_option" in ln.notes} == {"inflation_linked", "cash", "gold"}
+    assert {s for s, ln in lines.items() if "no_esg_option" in ln.notes} == {
+        "us_value_equity",
+        "us_mid_small_equity",
+        "intl_developed_value",
+        "treasuries",
+        "inflation_linked",
+        "cash",
+        "gold",
+    }
     sharia_esg = run("balanced", ["sharia_only", "esg_preference"]).lines
     assert all("no_esg_option" in ln.notes for ln in sharia_esg if ln.ticker)
 
@@ -316,37 +329,46 @@ def test_cash_credit_funds_are_never_cash():
     assert {x.sleeve: x for x in run("balanced", universe=u).lines}["cash"].ticker == "SGOV"
 
 
+def metrics_with(**extra):
+    return {**SNAPSHOT, **extra}
+
+
 def test_young_funds_are_excluded():
     young = fund(ticker="ZZYNG", expense_ratio_pct=0.0, inception_date="2024-01-01")
-    assert run("balanced", universe=with_extra(young)).lines[0].ticker == "IVV"
     on_the_day = fund(ticker="ZZOLD", expense_ratio_pct=0.0, inception_date="2023-09-16")
-    assert run("balanced", universe=with_extra(on_the_day)).lines[0].ticker == "ZZOLD"
+    m = metrics_with(ZZYNG=SNAPSHOT["USMV"], ZZOLD=SNAPSHOT["USMV"])
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(young), metrics=m).lines[0].ticker == "USMV"
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(on_the_day), metrics=m).lines[0].ticker == "ZZOLD"
 
 
 def test_small_funds_are_excluded_but_size_never_ranks():
     tiny = fund(ticker="ZZTNY", expense_ratio_pct=0.0, fund_net_assets_usd=99_999_999)
-    assert run("balanced", universe=with_extra(tiny)).lines[0].ticker == "IVV"
-    huge = fund(ticker="ZZBIG", expense_ratio_pct=0.03, inception_date="2000-05-16", fund_net_assets_usd=10**15)
-    assert run("balanced", universe=with_extra(huge)).lines[0].ticker == "IVV"
+    huge = fund(ticker="ZZBIG", expense_ratio_pct=0.15, inception_date="2011-10-19", fund_net_assets_usd=10**15)
+    m = metrics_with(ZZTNY=SNAPSHOT["USMV"], ZZBIG=SNAPSHOT["USMV"])
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(tiny), metrics=m).lines[0].ticker == "USMV"
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(huge), metrics=m).lines[0].ticker == "USMV"
 
 
 def test_crypto_flag_excluded_without_customer_asking():
     stealth = fund(ticker="ZZCRY", expense_ratio_pct=0.0, crypto=True)
-    assert run("balanced", universe=with_extra(stealth)).lines[0].ticker == "IVV"
+    m = metrics_with(ZZCRY=SNAPSHOT["USMV"])
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(stealth), metrics=m).lines[0].ticker == "USMV"
 
 
 def test_non_core_category_or_region_excluded():
     growth_tilt = fund(ticker="ZZGRO", expense_ratio_pct=0.0, category="Large Growth")
     wrong_region = fund(ticker="ZZREG", expense_ratio_pct=0.0, region="global")
     non_usd = fund(ticker="ZZEUR", expense_ratio_pct=0.0, currency="EUR")
-    assert run("balanced", universe=with_extra(growth_tilt, wrong_region, non_usd)).lines[0].ticker == "IVV"
+    m = metrics_with(ZZGRO=SNAPSHOT["USMV"], ZZREG=SNAPSHOT["USMV"], ZZEUR=SNAPSHOT["USMV"])
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(growth_tilt, wrong_region, non_usd), metrics=m).lines[0].ticker == "USMV"
 
 
 def test_tie_breaks_fee_then_age_then_ticker():
-    older = fund(ticker="ZZOLD", inception_date="1990-01-01")
-    assert run("balanced", universe=with_extra(older)).lines[0].ticker == "ZZOLD"
-    same_day = fund(ticker="AAAA", inception_date=BY_TICKER["IVV"]["inception_date"])
-    assert run("balanced", universe=with_extra(same_day)).lines[0].ticker == "AAAA"
+    older = fund(ticker="ZZOLD", expense_ratio_pct=BY_TICKER["USMV"]["expense_ratio_pct"], inception_date="1990-01-01")
+    same_day = fund(ticker="AAAA", expense_ratio_pct=BY_TICKER["USMV"]["expense_ratio_pct"], inception_date=BY_TICKER["USMV"]["inception_date"])
+    m = metrics_with(ZZOLD=SNAPSHOT["USMV"], AAAA=SNAPSHOT["USMV"])
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(older), metrics=m).lines[0].ticker == "ZZOLD"
+    assert recommend("balanced", [], "USD", 10_000, 0, with_extra(same_day), metrics=m).lines[0].ticker == "AAAA"
 
 
 # --- input validation ----------------------------------------------------------------------
@@ -378,7 +400,7 @@ def test_none_exclusion_is_ignored():
 def test_short_horizon_or_no_loss_gets_the_cash_heavy_mix(limit):
     r = recommend("conservative", [], "USD", 10_000, 0, limits=[limit, "sells_all"])
     assert r.targets_variant == "capital_preservation"
-    assert r.holdings() == {"SGOV": 50, "AGG": 30, "SCHP": 10, "IVV": 6, "SPDW": 3, "VWO": 1}
+    assert r.holdings() == {"BND": 20, "SGOV": 20, "STIP": 20, "VGSH": 20, "SPSB": 10, "USMV": 4, "EFAV": 3, "SPLV": 2, "EEMV": 1}
     assert r.equity_weight() == 10
     assert r.to_record()["inputs"]["limits"] == sorted([limit, "sells_all"])
 
@@ -405,7 +427,7 @@ def test_capital_preservation_row_sums_to_100_and_is_safer_than_conservative():
 
 def test_sharia_capital_preservation_holds_cash_uninvested():
     r = recommend("conservative", ["sharia_only"], "USD", 1, 0, limits=["short_horizon"])
-    assert r.holdings() == {None: 50, "SPSK": 40, "HLAL": 6, "UMMA": 4}
+    assert r.holdings() == {None: 20, "SPSK": 70, "HLAL": 6, "UMMA": 4}
 
 
 # --- the bitcoin sleeve -------------------------------------------------------------------
@@ -429,5 +451,51 @@ def test_bitcoin_sleeve_is_exempt_from_the_track_record_rule():
 def test_no_spot_bitcoin_fund_falls_back_to_us_equity_not_cash():
     r = run("aggressive", universe=without(*rec.SPOT_BITCOIN))
     ln = {x.sleeve: x for x in r.lines}["crypto"]
-    assert (ln.ticker, ln.filled_from, ln.notes) == ("IVV", "us_equity", ("fallback",))
-    assert r.holdings()["IVV"] == 54
+    assert (ln.ticker, ln.filled_from, ln.notes) == ("SPMO", "us_equity", ("fallback",))
+    assert r.holdings()["SPMO"] == 20
+
+
+# --- UCITS 20% single-fund cap, drawdown floors, and risk_score ranking --------------------
+
+
+@pytest.mark.parametrize("profile,combo", [(p, c) for p, c in ALL if "sharia_only" not in c])
+def test_ucits_single_fund_weight_cap_holds(profile, combo):
+    for ticker, weight in run(profile, combo).holdings().items():
+        if ticker is not None:
+            assert weight <= rec.MAX_SINGLE_FUND_WEIGHT
+
+
+def test_lowering_max_single_fund_weight_splits_sleeves_dynamically(monkeypatch):
+    monkeypatch.setattr(rec, "MAX_SINGLE_FUND_WEIGHT", 10.0)
+    r = run("conservative")
+    assert sum(ln.weight for ln in r.lines) == pytest.approx(100)
+    assert all(w <= 10.0 for w in r.holdings().values())
+    assert r.holdings()["BND"] == 10.0 and r.holdings()["SPAB"] == 10.0
+
+
+def test_drawdown_floors_strictest_wins_and_blocks_excessive_falls():
+    assert rec._drawdown_floor(frozenset()) is None
+    assert rec._drawdown_floor(frozenset({"prefers_portfolio_b"})) == -22.0
+    assert rec._drawdown_floor(frozenset({"sells_all", "prefers_portfolio_b"})) == -20.0
+    assert rec._drawdown_floor(frozenset({"prefers_portfolio_a", "sells_all"})) == -19.0
+
+    # GLDM (-26.27%) breaches sells_all (-20%) and moves safely to cash (SGOV).
+    r = recommend("moderately_conservative", [], "USD", 10_000, 0, limits=["sells_all"])
+    gold = next(ln for ln in r.lines if ln.sleeve == "gold")
+    assert gold.ticker == "SGOV" and gold.filled_from == "cash" and "moved_to_cash" in gold.notes
+
+    # BITB (-53.33%) breaches prefers_portfolio_b (-22%) and falls back to us_equity.
+    g = recommend("growth", [], "USD", 10_000, 0, limits=["prefers_portfolio_b"])
+    btc = next(ln for ln in g.lines if ln.sleeve == "crypto")
+    assert btc.filled_from == "us_equity" and btc.notes == ("fallback",)
+
+
+def test_risk_score_shifts_equity_selection_and_validates_range():
+    low = recommend("balanced", [], "USD", 10_000, 0, risk_score=15.0)
+    high = recommend("balanced", [], "USD", 10_000, 0, risk_score=90.0)
+    assert next(ln for ln in low.lines if ln.sleeve == "us_equity").ticker == "USMV"
+    assert next(ln for ln in high.lines if ln.sleeve == "us_equity").ticker == "SPMO"
+    with pytest.raises(ValueError):
+        recommend("balanced", [], "USD", 10_000, 0, risk_score=-1.0)
+    with pytest.raises(ValueError):
+        recommend("balanced", [], "USD", 10_000, 0, risk_score=101.0)

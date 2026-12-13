@@ -141,6 +141,14 @@ class Result:
         """Plain JSON types only, so a stored JSONB record equals a fresh to_record()."""
         return json.loads(json.dumps(asdict(self)))
 
+    @property
+    def effective_score(self) -> float:
+        """Combined score (0-100), capped at the binding limit's band ceiling if one fired."""
+        if self.binding_limit is None:
+            return self.combined
+        cap_index = PROFILES.index(self.binding_limit.max_profile)
+        return min(self.combined, self.cutoffs[cap_index])
+
 
 def age_on(year_of_birth: int, as_of: date) -> int:
     return as_of.year - year_of_birth
@@ -235,6 +243,15 @@ def _limits_v2(a: Answers) -> list[FiredLimit]:
     return [(cap, code, reason) for fires, cap, code, reason in rules if fires]
 
 
+# Limits whose questionnaire option states a peak-to-trough fall (negative %).
+# Kept next to _limits_v2 so recommendation.py doesn't duplicate limit codes.
+LIMIT_DRAWDOWN_FLOORS: dict[str, float] = {
+    "prefers_portfolio_a": -19.0,  # Portfolio A: worst fall -19%
+    "sells_all": -20.0,            # Would sell everything after a 20% fall
+    "prefers_portfolio_b": -22.0,  # Portfolio B: worst fall -22%
+}
+
+
 @dataclass(frozen=True)
 class Version:
     name: str
@@ -274,6 +291,14 @@ def tolerance_score(a: Answers) -> float:
 
 def band(combined: float, version: Version = CURRENT) -> int:
     return sum(combined >= c for c in version.cutoffs)
+
+
+def band_midpoint(profile: str, version: Version = CURRENT) -> float:
+    """Midpoint (0-100) of a profile's score band, when no individual score was supplied."""
+    profile_index = PROFILES.index(profile)
+    lower_cutoff = version.cutoffs[profile_index - 1] if profile_index > 0 else 0.0
+    upper_cutoff = version.cutoffs[profile_index] if profile_index < len(version.cutoffs) else 100.0
+    return round((lower_cutoff + upper_cutoff) / 2, 2)
 
 
 def limits_for(a: Answers, version: Version = CURRENT) -> tuple[Limit, ...]:

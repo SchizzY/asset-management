@@ -42,7 +42,7 @@ const EMPTY = {
 const ADMIN_STATUS = {
   startedAt: "2026-12-04T10:00:00+00:00",
   checks: { database: "ok", market_data: "snapshot", ai_summary: "not_configured" },
-  versions: { scorer: "scoring_v2", recommender: "recommendation_v1", summaryPrompt: "summary_v2", input: 1 },
+  versions: { scorer: "scoring_v2", recommender: "recommendation_v2", summaryPrompt: "summary_v2", input: 1 },
   marketData: { lastLiveAt: null, lastFallbackAt: "2026-12-04T11:00:00+00:00" },
   aiSummary: { keySet: false, model: "anthropic/claude-haiku-5.5", lastSuccessAt: null, lastFailureAt: null, lastFailureKind: null },
   settings: { statsTokenSet: true, authIssuer: "http://localhost:3000", allowedHosts: ["127.0.0.1"], corsOrigins: [] },

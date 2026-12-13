@@ -62,6 +62,7 @@ import math
 import os
 import threading
 import time
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -225,6 +226,17 @@ def from_snapshot(ticker: str, reason: str) -> TickerMetrics:
         m["return_3y_annualised_pct"] = None
         notes.append("history_under_3y")
     return TickerMetrics(source="snapshot", reason=reason, notes=notes, **m)
+
+
+def snapshot_metrics(tickers: Iterable[str] | None = None) -> dict[str, TickerMetrics]:
+    """Last-known-good metrics from snapshot.json (used when no live MarketData was passed)."""
+    _, prices = _snapshot()
+    requested_tickers = prices.keys() if tickers is None else tickers
+    return {
+        ticker: from_snapshot(ticker, "snapshot_default")
+        for ticker in requested_tickers
+        if ticker in prices
+    }
 
 
 # ---------- live fetch ----------
