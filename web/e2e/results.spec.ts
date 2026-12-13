@@ -51,7 +51,8 @@ test.describe("full stack", () => {
     await expect(mix.getByText(/On £40,000 that is about £7,600–£8,800/)).toBeVisible();
     await expect(mix.getByText(/more than the 5% you said you'd accept/)).toBeVisible();
     await expect(mix.getByText(/not a forecast/)).toBeVisible();
-    await expect(mix.getByText(/can still fall sharply/)).toBeVisible();
+    // Portfolio A (-19% drawdown floor) filters out Gold (-26.3%) and moves it safely to Cash.
+    await expect(mix.getByText(/can still fall sharply/)).toHaveCount(0);
 
     const funds = page.getByRole("region", { name: "The funds" });
     await expect(funds.getByText(/Typical swing:/)).toBeVisible();
@@ -81,7 +82,9 @@ test.describe("full stack", () => {
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(funds.getByText("UMMA", { exact: true }).locator("visible=true"), `at ${width}px`).toHaveCount(1);
-      const covers = funds.getByText(/Covers two parts: other developed-market shares [\d.]+% and emerging-market shares/);
+      const covers = funds.getByText(
+        /Covers 3 parts: other developed-market shares [\d.]+%, developed-market value shares [\d.]+% and emerging-market shares/,
+      );
       await expect(covers.locator("visible=true"), `at ${width}px`).toHaveCount(1);
     }
     await expect(page.locator("article")).not.toContainText(/AED\s?[\d,]+\.\d/);
