@@ -343,3 +343,17 @@ def test_record_is_json_serialisable(download):
     assert record["by_ticker"]["IBIT"]["source"] == "snapshot"
     assert record["by_ticker"]["NOPE"]["source"] == "unavailable"
     assert isinstance(record["by_ticker"]["VTI"]["last_close"], float)
+
+
+def test_snapshot_metrics_returns_all_or_subset_with_young_fund_rule(download):
+    all_metrics = md.snapshot_metrics()
+    assert len(all_metrics) == 232
+    assert download.calls == []
+    assert all_metrics["IVV"].source == "snapshot"
+    assert all_metrics["IVV"].reason == "snapshot_default"
+    assert all_metrics["IVV"].max_drawdown_3y_pct == -18.75
+    assert all_metrics["IBIT"].return_3y_annualised_pct is None
+    assert "history_under_3y" in all_metrics["IBIT"].notes
+
+    sub = md.snapshot_metrics(["IVV", "SGOV", "NOPE"])
+    assert list(sub) == ["IVV", "SGOV"]

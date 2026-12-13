@@ -102,7 +102,7 @@ test.describe("an admin", () => {
     await expect(page.getByRole("row", { name: /API\s+OK/ })).toBeVisible();
     await expect(page.getByRole("row", { name: /Database\s+OK/ })).toBeVisible();
     await expect(page.getByRole("row", { name: /Risk scorer\s+scoring_v2/ })).toBeVisible();
-    await expect(page.getByRole("row", { name: /Portfolio recommender\s+recommendation_v1/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /Portfolio recommender\s+recommendation_v2/ })).toBeVisible();
     await expect(page.getByRole("row", { name: /API's AUTH_ISSUER.*\(matches\)/ })).toBeVisible();
     if (!FULL_STACK) {
       await expect(page.getByRole("row", { name: /Fund prices\s+Degraded/ })).toBeVisible();

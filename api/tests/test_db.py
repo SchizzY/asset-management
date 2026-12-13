@@ -306,7 +306,9 @@ def test_stored_portfolio_alone_reproduces_itself(payload) -> None:
     again = recommendation.recommend(
         rec["profile"], rec["inputs"]["exclusions"], rec["inputs"]["base_currency"],
         rec["inputs"]["initial_amount"], rec["inputs"]["monthly_contribution"],
-        scoring_version=rec["scoring_version"], limits=rec["inputs"]["limits"],
+        scoring_version=rec["scoring_version"],
+        risk_score=rec["inputs"]["risk_score"],
+        limits=rec["inputs"]["limits"],
     )
     assert again.to_record() == rec
 

@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 
 from app.schemas import AssessmentResult
+from app.services.recommendation import SLEEVE_ASSET_CLASS as ASSET_CLASS
 
 log = logging.getLogger("asset-management.summary")
 
@@ -45,18 +46,6 @@ PROFILE_LABEL = {
     "balanced": "Balanced",
     "growth": "Growth",
     "aggressive": "Aggressive",
-}
-ASSET_CLASS = {
-    "us_equity": "shares",
-    "intl_developed_equity": "shares",
-    "em_equity": "shares",
-    "global_equity": "shares",
-    "aggregate_bonds": "bonds",
-    "inflation_linked": "bonds",
-    "sukuk": "bonds",
-    "cash": "cash",
-    "gold": "gold",
-    "crypto": "bitcoin",
 }
 
 # The system prompt is a file, one per version: prompts/<PROMPT_VERSION>.md (see

@@ -47,6 +47,7 @@ async def create(
         payload.initial_amount,
         payload.monthly_contribution,
         scoring_version=result.version,
+        risk_score=result.effective_score,
         limits=[lim.code for lim in result.limits],
     )
     # One INSERT with answers, score and portfolio together; the row is never updated.

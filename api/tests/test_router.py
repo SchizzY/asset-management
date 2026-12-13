@@ -140,10 +140,11 @@ def test_portfolio_is_stored_in_the_same_insert(client, payload, fake_session) -
         record.profile, payload["exclusions"], payload["baseCurrency"],
         payload["initialAmount"], payload["monthlyContribution"],
         scoring_version=record.scoring_version,
+        risk_score=record.recommendation["inputs"]["risk_score"],
         limits=[lim["code"] for lim in record.scoring["limits"]],
     )
     assert record.recommendation == expected.to_record()
-    assert record.recommendation_version == record.recommendation["version"] == "recommendation_v1"
+    assert record.recommendation_version == record.recommendation["version"] == "recommendation_v2"
     assert record.recommendation["profile"] == record.profile
     assert record.recommendation["market_data"] is None  # prices are fetched on read
 
@@ -170,7 +171,7 @@ def test_get_returns_the_stored_result_with_prices(client, payload, fake_session
     assert body["reasons"] == created["reasons"]
     assert body["bindingLimit"] == created["bindingLimit"]
     p = body["portfolio"]
-    assert p["version"] == "recommendation_v1" and p["baseCurrency"] == "AED"
+    assert p["version"] == "recommendation_v2" and p["baseCurrency"] == "AED"
     assert p["fxNote"] == "fx_pegged" and p["targetsVariant"] == "standard"
     assert sum(ln["weight"] for ln in p["lines"]) == pytest.approx(100)
     assert [ln["ticker"] for ln in p["lines"]] == [ln["ticker"] for ln in record.recommendation["lines"]]

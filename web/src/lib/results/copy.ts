@@ -77,10 +77,15 @@ export const ASSET_CLASS: Record<AssetClass, { label: string; colour: string; pl
 
 const CLASS_OF_SLEEVE: Record<string, AssetClass> = {
   us_equity: "shares",
+  us_value_equity: "shares",
+  us_mid_small_equity: "shares",
   intl_developed_equity: "shares",
+  intl_developed_value: "shares",
   em_equity: "shares",
   global_equity: "shares",
   aggregate_bonds: "bonds",
+  treasuries: "bonds",
+  corporate_bonds: "bonds",
   inflation_linked: "bonds",
   sukuk: "bonds",
   cash: "cash",
@@ -94,9 +99,14 @@ export const assetClass = (line: Holding): AssetClass =>
 
 export const SLEEVE_LABEL: Record<string, string> = {
   us_equity: "US shares",
+  us_value_equity: "US value & dividend shares",
+  us_mid_small_equity: "US mid & small-cap shares",
   intl_developed_equity: "Other developed-market shares",
+  intl_developed_value: "Developed-market value shares",
   em_equity: "Emerging-market shares",
   aggregate_bonds: "Core bonds",
+  treasuries: "US government bonds",
+  corporate_bonds: "Corporate bonds",
   inflation_linked: "Inflation-linked bonds",
   cash: "Cash",
   gold: "Gold",

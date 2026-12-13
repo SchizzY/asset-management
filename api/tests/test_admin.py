@@ -112,7 +112,7 @@ def test_status_for_an_admin(client, monkeypatch) -> None:
     assert body["checks"] == {"database": "ok", "market_data": "unknown", "ai_summary": "ready"}
     assert body["versions"] == {
         "scorer": "scoring_v2",
-        "recommender": "recommendation_v1",
+        "recommender": "recommendation_v2",
         "summaryPrompt": summary.PROMPT_VERSION,
         "input": 1,
     }
